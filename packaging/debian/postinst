@@ -16,6 +16,9 @@ case "$1" in
 configure)
 	systemd-sysusers /usr/lib/sysusers.d/credentials.conf
 	install -d -m 0700 -o credentials -g credentials /var/lib/credentials
+	# Earlier versions of encrypt-passphrase set /etc/credentials to 0700,
+	# which prevented the service user from reading config.toml.
+	chmod 0755 /etc/credentials
 
 	if [ ! -e "$CRED" ]; then
 		db_get credentials/passphrase || true

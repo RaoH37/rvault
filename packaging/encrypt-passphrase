@@ -12,7 +12,11 @@ if systemd-analyze has-tpm2 >/dev/null 2>&1; then
 else
 	set -- --with-key=host
 fi
-install -d -m 0700 "$(dirname "$out")"
+# Create the directory only if missing, and never tighten an existing one:
+# the service user must be able to traverse /etc/credentials to read
+# config.toml. The .cred file itself is protected by its own 0600 mode.
+dir=$(dirname "$out")
+[ -d "$dir" ] || install -d -m 0755 "$dir"
 tmp=$(mktemp "$out.XXXXXX")
 trap 'rm -f "$tmp"' EXIT
 # The passphrase goes through stdin: it never appears in ps nor on disk.
