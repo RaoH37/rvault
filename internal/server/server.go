@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 	"time"
@@ -28,19 +29,28 @@ var templates = template.Must(template.ParseFS(templateFS, "templates/*.html"))
 // the other fields and encoding overhead (form URL-encoding can triple size).
 const maxBodySize = 3*store.MaxContentSize + 64<<10
 
+// Options configures the HTTP handlers.
+type Options struct {
+	// AllowedHosts lists the host names accepted in the Host header, in
+	// addition to loopback names and addresses.
+	AllowedHosts []string
+	// TrustedProxies lists the reverse proxies whose X-Forwarded-For
+	// header is trusted to determine the client address.
+	TrustedProxies []netip.Prefix
+}
+
 // Server serves the API and the admin interface.
 type Server struct {
 	store  *store.Store
 	logger *slog.Logger
+	opts   Options
 }
 
-// New returns the HTTP handler for st, with all security middleware applied.
-func New(st *store.Store, logger *slog.Logger) http.Handler {
-	s := &Server{store: st, logger: logger}
-
+// NewAPI returns the handler of the JSON API, with all security middleware
+// applied.
+func NewAPI(st *store.Store, logger *slog.Logger, opts Options) http.Handler {
+	s := &Server{store: st, logger: logger.With("listener", "api"), opts: opts}
 	mux := http.NewServeMux()
-
-	// JSON API
 	mux.HandleFunc("GET /credentials", s.apiList)
 	mux.HandleFunc("GET /credentials/{id}", s.apiGet)
 	mux.HandleFunc("GET /credentials/{id}/raw", s.apiRaw)
@@ -49,8 +59,14 @@ func New(st *store.Store, logger *slog.Logger) http.Handler {
 	mux.HandleFunc("POST /credentials", s.apiCreate)
 	mux.HandleFunc("PUT /credentials/{id}", s.apiUpdate)
 	mux.HandleFunc("DELETE /credentials/{id}", s.apiDelete)
+	return s.middleware(mux)
+}
 
-	// Admin interface
+// NewAdmin returns the handler of the admin interface, with all security
+// middleware applied.
+func NewAdmin(st *store.Store, logger *slog.Logger, opts Options) http.Handler {
+	s := &Server{store: st, logger: logger.With("listener", "admin"), opts: opts}
+	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/admin", http.StatusFound)
 	})
@@ -60,22 +76,26 @@ func New(st *store.Store, logger *slog.Logger) http.Handler {
 	mux.HandleFunc("GET /admin/{id}", s.adminEdit)
 	mux.HandleFunc("POST /admin/{id}", s.adminUpdate)
 	mux.HandleFunc("POST /admin/{id}/delete", s.adminDelete)
+	return s.middleware(mux)
+}
 
-	// Outermost first: reject non-local Host headers (DNS rebinding), then
-	// cross-origin browser requests (CSRF), then set headers and log.
-	var h http.Handler = mux
+// middleware wraps h, outermost first: log every request (including
+// rejected ones), set the security headers, reject unexpected Host headers
+// (DNS rebinding), then cross-origin browser requests (CSRF).
+func (s *Server) middleware(h http.Handler) http.Handler {
+	h = http.NewCrossOriginProtection().Handler(h)
+	h = s.checkHost(h)
 	h = securityHeaders(h)
 	h = s.logRequests(h)
-	h = http.NewCrossOriginProtection().Handler(h)
-	h = localHostOnly(h)
 	return h
 }
 
-// localHostOnly rejects requests whose Host header is not a loopback name or
-// address, which defeats DNS rebinding attacks from malicious web pages.
-func localHostOnly(next http.Handler) http.Handler {
+// checkHost rejects requests whose Host header is neither a loopback name or
+// address nor one of the allowed hosts, which defeats DNS rebinding attacks
+// from malicious web pages.
+func (s *Server) checkHost(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !isLoopbackHost(r.Host) {
+		if !hostAllowed(r.Host, s.opts.AllowedHosts) {
 			http.Error(w, "forbidden host", http.StatusForbidden)
 			return
 		}
@@ -83,17 +103,67 @@ func localHostOnly(next http.Handler) http.Handler {
 	})
 }
 
-func isLoopbackHost(hostport string) bool {
+func hostAllowed(hostport string, allowed []string) bool {
 	host := hostport
 	if h, _, err := net.SplitHostPort(hostport); err == nil {
 		host = h
 	}
 	host = strings.TrimSuffix(strings.Trim(host, "[]"), ".")
+	if host == "" {
+		return false
+	}
 	if strings.EqualFold(host, "localhost") {
 		return true
 	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
+	if ip, err := netip.ParseAddr(host); err == nil && ip.Unmap().IsLoopback() {
+		return true
+	}
+	for _, a := range allowed {
+		if strings.EqualFold(host, strings.TrimSuffix(a, ".")) {
+			return true
+		}
+	}
+	return false
+}
+
+// clientIP returns the address of the client. X-Forwarded-For is used only
+// when the connection comes from a trusted proxy, and is read from right to
+// left: the rightmost address that is not a trusted proxy is the client
+// (entries further left are supplied by the client and can be forged).
+func clientIP(r *http.Request, trusted []netip.Prefix) string {
+	ap, err := netip.ParseAddrPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	peer := ap.Addr().Unmap()
+	if !isTrusted(peer, trusted) {
+		return peer.String()
+	}
+	var hops []string
+	for _, v := range r.Header.Values("X-Forwarded-For") {
+		hops = append(hops, strings.Split(v, ",")...)
+	}
+	for i := len(hops) - 1; i >= 0; i-- {
+		a, err := netip.ParseAddr(strings.TrimSpace(hops[i]))
+		if err != nil {
+			// Malformed entry: do not guess, report the last trusted hop.
+			break
+		}
+		peer = a.Unmap()
+		if !isTrusted(peer, trusted) {
+			break
+		}
+	}
+	return peer.String()
+}
+
+func isTrusted(a netip.Addr, trusted []netip.Prefix) bool {
+	for _, p := range trusted {
+		if p.Contains(a) {
+			return true
+		}
+	}
+	return false
 }
 
 // securityHeaders sets defensive headers on every response. Responses
@@ -108,6 +178,9 @@ func securityHeaders(next http.Handler) http.Handler {
 		h.Set("Cross-Origin-Resource-Policy", "same-origin")
 		h.Set("Content-Security-Policy",
 			"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+		if r.TLS != nil {
+			h.Set("Strict-Transport-Security", "max-age=31536000")
+		}
 		next.ServeHTTP(w, r)
 	})
 }
@@ -129,6 +202,7 @@ func (s *Server) logRequests(next http.Handler) http.Handler {
 		next.ServeHTTP(rec, r)
 		// Never log query strings or bodies: they may contain secrets.
 		s.logger.Info("request",
+			"remote", clientIP(r, s.opts.TrustedProxies),
 			"method", r.Method,
 			"path", r.URL.Path,
 			"status", rec.status,

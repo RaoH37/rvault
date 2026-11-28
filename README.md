@@ -29,16 +29,43 @@ make build
 ./credentials                 # prompts for the passphrase (confirmed on first run)
 ```
 
-Then open the admin interface at <http://localhost:12345/admin>.
+The API listens on <http://localhost:12345> and the admin interface on a
+separate listener, <http://localhost:12346/admin>.
 
 | Option | Default | |
 |---|---|---|
-| `-config` | none | TOML file with `addr` and `db` keys |
-| `-addr` | `127.0.0.1:12345` | listen address, loopback only |
+| `-config` | none | TOML configuration file (see below) |
+| `-addr` | `127.0.0.1:12345` | API listen address |
+| `-admin-addr` | `127.0.0.1:12346` | admin interface listen address, `""` to disable |
 | `-db` | `$XDG_DATA_HOME/credentials/credentials.db` (`~/.local/share/...`) | database path |
 | `-version` | | print the version |
 
 Precedence: flags > config file > defaults.
+
+### Configuration file
+
+```toml
+addr = "127.0.0.1:12345"         # API
+admin_addr = "127.0.0.1:12346"   # admin interface; "" disables it
+db = "/var/lib/credentials/credentials.db"
+
+tls = "off"                      # off | on | proxy
+# tls = "on": served over HTTPS (TLS 1.3 only). Each path is a PEM file, or
+# "credential:NAME" for a systemd credential ($CREDENTIALS_DIRECTORY/NAME).
+tls_cert = "/etc/credentials/tls.crt"
+tls_key = "credential:tls.key"
+# tls = "proxy": plain HTTP behind a TLS-terminating reverse proxy; only
+# these proxies may set X-Forwarded-For.
+trusted_proxies = ["127.0.0.1"]
+# Host names accepted in the Host header, besides loopback names.
+allowed_hosts = ["vault.example"]
+```
+
+With `tls = "off"`, both listeners must be on loopback addresses. The
+certificate is loaded at start-up: restart the service after a renewal.
+
+> Until authentication is implemented, non-loopback addresses,
+> `tls = "proxy"` and `allowed_hosts` are refused.
 
 The passphrase is read from, in order: the systemd credential `passphrase`
 (`$CREDENTIALS_DIRECTORY/passphrase`), the `CREDENTIALS_PASSPHRASE` environment
@@ -94,7 +121,7 @@ sudo apt install ./dist/credentials_0.2.0_amd64.deb
   `credentials.service` at boot.
 - **Upgrade**: build a higher version and `apt install` it again; the service
   restarts with the new binary, the configuration and passphrase are kept.
-- **Configuration**: `/etc/credentials/config.toml` (`addr`, `db`), then
+- **Configuration**: `/etc/credentials/config.toml` (see above), then
   `sudo systemctl restart credentials`.
 - **Logs**: `journalctl -u credentials -f`
 - **Removal**: `sudo apt remove credentials`; `apt purge` also deletes the
@@ -126,8 +153,10 @@ sudo credentials-passphrase --change  # change it: stops the service, re-encrypt
   key). Each ciphertext is bound to its row id (associated data), so values
   cannot be swapped between rows. Names, descriptions and formats are **not**
   encrypted. Database files are created with owner-only permissions.
-- **Network**: refuses to listen on non-loopback addresses; rejects requests
-  whose `Host` header is not local (DNS rebinding); rejects cross-origin
+- **Network**: the API and the admin interface are separate listeners;
+  plain HTTP is refused on non-loopback addresses; optional HTTPS (TLS 1.3,
+  HSTS); rejects requests whose `Host` header is neither local nor listed in
+  `allowed_hosts` (DNS rebinding); rejects cross-origin
   browser writes (CSRF). Responses are sent with `Cache-Control: no-store`, a
   strict Content-Security-Policy and anti-framing headers.
 - **Not covered**: there is no authentication, so any local process running on

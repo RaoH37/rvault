@@ -2,9 +2,31 @@
 # (read with: credentials -config /etc/credentials/config.toml).
 # Apply changes with: sudo systemctl restart credentials
 
-# Listen address. Only loopback addresses are accepted
-# (127.0.0.1, ::1, localhost): the API has no authentication.
+# API listen address.
 addr = "127.0.0.1:12345"
+
+# Admin interface listen address ("" disables it).
+admin_addr = "127.0.0.1:12346"
+
+# TLS: "off" (plain HTTP, loopback addresses only), "on" (HTTPS, TLS 1.3) or
+# "proxy" (plain HTTP behind a TLS-terminating reverse proxy).
+# Until authentication is implemented, only loopback addresses are accepted.
+tls = "off"
+
+# With tls = "on": PEM files. "credential:NAME" reads a systemd credential;
+# keep the private key out of this file's directory with a drop-in
+# ("sudo systemctl edit credentials"):
+#   [Service]
+#   LoadCredential=tls.key:/etc/credentials/tls.key
+#tls_cert = "/etc/credentials/tls.crt"
+#tls_key = "credential:tls.key"
+
+# With tls = "proxy": addresses or CIDR prefixes of the proxies allowed to
+# set X-Forwarded-For.
+#trusted_proxies = ["127.0.0.1"]
+
+# Host names accepted in the Host header, besides loopback names.
+#allowed_hosts = ["vault.example"]
 
 # SQLite database location.
 # The service is sandboxed (ProtectSystem=strict, ProtectHome=yes): only

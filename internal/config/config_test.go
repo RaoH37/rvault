@@ -48,7 +48,8 @@ func TestPrecedence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Addr != DefaultAddr || cfg.DB != filepath.Join(dir, "credentials", "credentials.db") {
+	if cfg.Addr != DefaultAddr || cfg.AdminAddr != DefaultAdminAddr || cfg.TLS != TLSOff ||
+		cfg.DB != filepath.Join(dir, "credentials", "credentials.db") {
 		t.Fatalf("defaults: %+v", cfg)
 	}
 
@@ -64,6 +65,90 @@ func TestPrecedence(t *testing.T) {
 	cfg, err = parse(t, "-config", file, "-addr", "127.0.0.1:3000", "-db", "/tmp/flag.db")
 	if err != nil || cfg.Addr != "127.0.0.1:3000" || cfg.DB != "/tmp/flag.db" {
 		t.Fatalf("flags: %v %+v", err, cfg)
+	}
+
+	// An empty -admin-addr disables the admin interface.
+	cfg, err = parse(t, "-admin-addr", "")
+	if err != nil || cfg.AdminAddr != "" {
+		t.Fatalf("-admin-addr \"\": %v %+v", err, cfg)
+	}
+	// So does an empty admin_addr in the file.
+	if err := os.WriteFile(file, []byte("admin_addr = \"\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = parse(t, "-config", file)
+	if err != nil || cfg.AdminAddr != "" {
+		t.Fatalf("admin_addr = \"\": %v %+v", err, cfg)
+	}
+}
+
+func TestValidate(t *testing.T) {
+	base := Config{Addr: DefaultAddr, AdminAddr: DefaultAdminAddr, DB: "/tmp/x.db", TLS: TLSOff}
+	tests := []struct {
+		name string
+		edit func(*Config)
+		ok   bool
+	}{
+		{"defaults", func(*Config) {}, true},
+		{"admin disabled", func(c *Config) { c.AdminAddr = "" }, true},
+		{"same addresses", func(c *Config) { c.AdminAddr = c.Addr }, false},
+		{"invalid admin addr", func(c *Config) { c.AdminAddr = "127.0.0.1" }, false},
+		{"admin not loopback", func(c *Config) { c.AdminAddr = "0.0.0.0:1" }, false},
+		{"invalid tls mode", func(c *Config) { c.TLS = "yes" }, false},
+		{"tls on", func(c *Config) { c.TLS, c.TLSCert, c.TLSKey = TLSOn, "/etc/c.crt", "credential:tls.key" }, true},
+		{"tls on without key", func(c *Config) { c.TLS, c.TLSCert = TLSOn, "/etc/c.crt" }, false},
+		{"tls on bad credential", func(c *Config) { c.TLS, c.TLSCert, c.TLSKey = TLSOn, "/etc/c.crt", "credential:../x" }, false},
+		{"tls on empty credential", func(c *Config) { c.TLS, c.TLSCert, c.TLSKey = TLSOn, "/etc/c.crt", "credential:" }, false},
+		{"cert without tls", func(c *Config) { c.TLSCert, c.TLSKey = "/a", "/b" }, false},
+		{"proxies without proxy mode", func(c *Config) { c.TrustedProxies = []string{"127.0.0.1"} }, false},
+		{"proxy mode without proxies", func(c *Config) { c.TLS = TLSProxy }, false},
+		{"invalid proxy", func(c *Config) { c.TLS, c.TrustedProxies = TLSProxy, []string{"nope"} }, false},
+		{"proxy host bits", func(c *Config) { c.TLS, c.TrustedProxies = TLSProxy, []string{"10.0.0.1/8"} }, false},
+		{"invalid allowed host", func(c *Config) { c.AllowedHosts = []string{"vault.example:443"} }, false},
+		{"allowed host with scheme", func(c *Config) { c.AllowedHosts = []string{"https://vault.example"} }, false},
+		// Temporary: exposure is refused until authentication exists.
+		{"tls on, not loopback", func(c *Config) {
+			c.TLS, c.TLSCert, c.TLSKey, c.Addr = TLSOn, "/a", "/b", "0.0.0.0:443"
+		}, false},
+		{"proxy mode", func(c *Config) { c.TLS, c.TrustedProxies = TLSProxy, []string{"127.0.0.1"} }, false},
+		{"allowed hosts", func(c *Config) { c.AllowedHosts = []string{"vault.example"} }, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := base
+			tt.edit(&c)
+			if err := c.Validate(); (err == nil) != tt.ok {
+				t.Fatalf("Validate() = %v, want ok=%v", err, tt.ok)
+			}
+		})
+	}
+}
+
+func TestParseTrustedProxies(t *testing.T) {
+	c := Config{TrustedProxies: []string{"127.0.0.1", "10.0.0.0/8", "::1", "::ffff:192.0.2.1"}}
+	got, err := c.ParseTrustedProxies()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"127.0.0.1/32", "10.0.0.0/8", "::1/128", "192.0.2.1/32"}
+	for i, p := range got {
+		if p.String() != want[i] {
+			t.Errorf("entry %d: got %s, want %s", i, p, want[i])
+		}
+	}
+}
+
+func TestResolvePath(t *testing.T) {
+	if p, err := ResolvePath("/etc/tls.crt"); err != nil || p != "/etc/tls.crt" {
+		t.Fatalf("plain path: %q %v", p, err)
+	}
+	t.Setenv("CREDENTIALS_DIRECTORY", "")
+	if _, err := ResolvePath("credential:tls.key"); err == nil {
+		t.Fatal("expected an error without $CREDENTIALS_DIRECTORY")
+	}
+	t.Setenv("CREDENTIALS_DIRECTORY", "/run/credentials/credentials.service")
+	if p, err := ResolvePath("credential:tls.key"); err != nil || p != "/run/credentials/credentials.service/tls.key" {
+		t.Fatalf("credential path: %q %v", p, err)
 	}
 }
 

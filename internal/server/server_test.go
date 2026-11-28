@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"path/filepath"
 	"strings"
@@ -16,7 +17,11 @@ import (
 	"github.com/RaoH37/credentials/internal/vault"
 )
 
-func newTestHandler(t *testing.T) (http.Handler, *store.Store) {
+type handlers struct {
+	api, admin http.Handler
+}
+
+func newTestHandlers(t *testing.T, opts Options) (handlers, *store.Store) {
 	t.Helper()
 	st, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "test.db"),
 		[]byte("test passphrase"),
@@ -25,7 +30,20 @@ func newTestHandler(t *testing.T) (http.Handler, *store.Store) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	return New(st, slog.New(slog.NewTextHandler(io.Discard, nil))), st
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	return handlers{api: NewAPI(st, logger, opts), admin: NewAdmin(st, logger, opts)}, st
+}
+
+func newTestHandler(t *testing.T) (http.Handler, *store.Store) {
+	t.Helper()
+	h, st := newTestHandlers(t, Options{})
+	return h.api, st
+}
+
+func newAdminHandler(t *testing.T) (http.Handler, *store.Store) {
+	t.Helper()
+	h, st := newTestHandlers(t, Options{})
+	return h.admin, st
 }
 
 func do(t *testing.T, h http.Handler, method, target, body string, headers ...string) *httptest.ResponseRecorder {
@@ -125,29 +143,88 @@ func TestAPIErrors(t *testing.T) {
 }
 
 func TestRejectsNonLocalHost(t *testing.T) {
-	h, _ := newTestHandler(t)
+	h, _ := newTestHandlers(t, Options{AllowedHosts: []string{"vault.example"}})
 	for host, want := range map[string]int{
-		"localhost:12345":  http.StatusOK,
-		"LOCALHOST":        http.StatusOK,
-		"127.0.0.1:12345":  http.StatusOK,
-		"[::1]:12345":      http.StatusOK,
-		"evil.com":         http.StatusForbidden,
-		"evil.com:12345":   http.StatusForbidden,
-		"localhost.evil":   http.StatusForbidden,
-		"192.168.1.10:123": http.StatusForbidden,
+		"localhost:12345":      http.StatusOK,
+		"LOCALHOST":            http.StatusOK,
+		"127.0.0.1:12345":      http.StatusOK,
+		"[::1]:12345":          http.StatusOK,
+		"vault.example":        http.StatusOK,
+		"VAULT.example:443":    http.StatusOK,
+		"vault.example.":       http.StatusOK,
+		"evil.com":             http.StatusForbidden,
+		"evil.com:12345":       http.StatusForbidden,
+		"localhost.evil":       http.StatusForbidden,
+		"vault.example.evil":   http.StatusForbidden,
+		"sub.vault.example":    http.StatusForbidden,
+		"192.168.1.10:123":     http.StatusForbidden,
+		"":                     http.StatusForbidden,
+		"[::ffff:127.0.0.1]:1": http.StatusOK,
 	} {
-		req := httptest.NewRequest("GET", "/credentials", nil)
-		req.Host = host
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
-		if rec.Code != want {
-			t.Errorf("Host %q: got %d, want %d", host, rec.Code, want)
+		for name, handler := range map[string]http.Handler{"api": h.api, "admin": h.admin} {
+			target := "/credentials"
+			if name == "admin" {
+				target = "/admin"
+			}
+			req := httptest.NewRequest("GET", target, nil)
+			req.Host = host
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			if rec.Code != want {
+				t.Errorf("%s: Host %q: got %d, want %d", name, host, rec.Code, want)
+			}
 		}
 	}
 }
 
+func TestListenersAreSeparate(t *testing.T) {
+	h, _ := newTestHandlers(t, Options{})
+	if rec := do(t, h.api, "GET", "/admin", ""); rec.Code != http.StatusNotFound {
+		t.Errorf("admin on the API listener: got %d, want 404", rec.Code)
+	}
+	if rec := do(t, h.admin, "GET", "/credentials", ""); rec.Code != http.StatusNotFound {
+		t.Errorf("API on the admin listener: got %d, want 404", rec.Code)
+	}
+	if rec := do(t, h.admin, "GET", "/", ""); rec.Code != http.StatusFound || rec.Header().Get("Location") != "/admin" {
+		t.Errorf("admin root: got %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+}
+
+func TestClientIP(t *testing.T) {
+	trusted := []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("127.0.0.1/32")}
+	tests := []struct {
+		name, remote string
+		xff          []string
+		trusted      []netip.Prefix
+		want         string
+	}{
+		{"no proxy configured", "203.0.113.7:4000", []string{"1.2.3.4"}, nil, "203.0.113.7"},
+		{"untrusted peer ignores XFF", "203.0.113.7:4000", []string{"1.2.3.4"}, trusted, "203.0.113.7"},
+		{"trusted proxy", "127.0.0.1:4000", []string{"198.51.100.1"}, trusted, "198.51.100.1"},
+		{"forged leftmost entry", "127.0.0.1:4000", []string{"6.6.6.6, 198.51.100.1"}, trusted, "198.51.100.1"},
+		{"proxy chain", "127.0.0.1:4000", []string{"198.51.100.1, 10.1.2.3"}, trusted, "198.51.100.1"},
+		{"multiple headers", "127.0.0.1:4000", []string{"6.6.6.6", "198.51.100.1"}, trusted, "198.51.100.1"},
+		{"malformed entry", "127.0.0.1:4000", []string{"198.51.100.1, garbage"}, trusted, "127.0.0.1"},
+		{"missing header", "127.0.0.1:4000", nil, trusted, "127.0.0.1"},
+		{"all trusted", "127.0.0.1:4000", []string{"10.0.0.1"}, trusted, "10.0.0.1"},
+		{"ipv4-mapped peer", "[::ffff:127.0.0.1]:4000", []string{"198.51.100.1"}, trusted, "198.51.100.1"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest("GET", "/", nil)
+			req.RemoteAddr = tt.remote
+			for _, v := range tt.xff {
+				req.Header.Add("X-Forwarded-For", v)
+			}
+			if got := clientIP(req, tt.trusted); got != tt.want {
+				t.Errorf("clientIP = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestRejectsCrossOriginWrites(t *testing.T) {
-	h, st := newTestHandler(t)
+	h, st := newAdminHandler(t)
 	if err := st.Create(context.Background(), &store.Credential{Name: "keep", Content: "x"}); err != nil {
 		t.Fatal(err)
 	}
@@ -167,9 +244,9 @@ func TestRejectsCrossOriginWrites(t *testing.T) {
 }
 
 func TestSecurityHeaders(t *testing.T) {
-	h, _ := newTestHandler(t)
-	for _, target := range []string{"/admin", "/credentials"} {
-		rec := do(t, h, "GET", target, "")
+	h, _ := newTestHandlers(t, Options{})
+	for target, handler := range map[string]http.Handler{"/admin": h.admin, "/credentials": h.api} {
+		rec := do(t, handler, "GET", target, "")
 		for k, v := range map[string]string{
 			"Cache-Control":          "no-store",
 			"X-Content-Type-Options": "nosniff",
@@ -182,11 +259,30 @@ func TestSecurityHeaders(t *testing.T) {
 		if !strings.Contains(rec.Header().Get("Content-Security-Policy"), "default-src 'none'") {
 			t.Errorf("%s: missing CSP", target)
 		}
+		if rec.Header().Get("Strict-Transport-Security") != "" {
+			t.Errorf("%s: HSTS must not be sent over plain HTTP", target)
+		}
+	}
+	// HSTS is sent over TLS only.
+	req := httptest.NewRequest("GET", "https://localhost/credentials", nil)
+	rec := httptest.NewRecorder()
+	h.api.ServeHTTP(rec, req)
+	if rec.Header().Get("Strict-Transport-Security") == "" {
+		t.Error("missing HSTS over TLS")
+	}
+
+	// Rejected requests get the headers too.
+	req = httptest.NewRequest("GET", "/admin", nil)
+	req.Host = "evil.com"
+	rec = httptest.NewRecorder()
+	h.admin.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden || rec.Header().Get("X-Frame-Options") != "DENY" {
+		t.Errorf("rejected request: %d, X-Frame-Options=%q", rec.Code, rec.Header().Get("X-Frame-Options"))
 	}
 }
 
 func TestAdminForms(t *testing.T) {
-	h, st := newTestHandler(t)
+	h, st := newAdminHandler(t)
 	ctx := context.Background()
 	form := url.Values{
 		"name":        {"FormSvc"},

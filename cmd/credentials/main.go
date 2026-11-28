@@ -3,7 +3,8 @@
 //
 // Usage:
 //
-//	credentials [-config file] [-addr address] [-db path]   start the server
+//	credentials [-config file] [-addr address] [-admin-addr address] [-db path]
+//	                                                         start the server
 //	credentials rekey [-config file] [-db path] [-stdin]    change the passphrase
 //	credentials -version                                     print the version
 package main
