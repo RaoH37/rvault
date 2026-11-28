@@ -1,0 +1,13 @@
+{{template "header" .}}
+<div class="card narrow">
+  <h2 style="margin-top:0">Sign in</h2>
+  <form method="post" action="/admin/login">
+    <label for="login">Login</label>
+    <input type="text" id="login" name="login" value="{{.LoginValue}}" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus>
+    <label for="password">Password</label>
+    <input type="password" id="password" name="password" autocomplete="current-password" required>
+    <div class="actions"><button class="btn primary" type="submit">Sign in</button></div>
+  </form>
+  <p class="muted" style="margin-bottom:0">First sign-in: login <code>admin</code> and the database passphrase.</p>
+</div>
+{{template "footer" .}}

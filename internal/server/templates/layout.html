@@ -32,11 +32,21 @@
   .alert.err { color:var(--danger); border-color:var(--danger); }
   .alert.ok { color:var(--ok); border-color:var(--ok); }
   .tag { font-size:12px; padding:1px 7px; border:1px solid var(--border); border-radius:10px; color:var(--muted); }
+  .nav { display:flex; gap:8px; align-items:center; } .nav form { margin:0; }
+  input[type=password] { width:100%; padding:8px 10px; border:1px solid var(--border); border-radius:6px; background:var(--bg); color:var(--fg); font:inherit; }
+  .narrow { max-width:420px; margin:0 auto; }
   @media (max-width:600px) { .row { flex-direction:column; gap:0; } .hide-sm { display:none; } }
 </style>
 </head>
 <body>
-<header><a href="/admin">Credentials</a><a class="btn primary" href="/admin/new">+ New</a></header>
+<header>
+  <a href="/admin">Credentials</a>
+  {{if .User}}<nav class="nav">
+    {{if not .MustChange}}<a class="btn primary" href="/admin/new">+ New</a>
+    <a class="btn" href="/admin/account" title="Account settings">{{.User}}</a>{{end}}
+    <form method="post" action="/admin/logout"><button class="btn" type="submit">Sign out</button></form>
+  </nav>{{end}}
+</header>
 <main>
 {{if .Flash}}<div class="alert ok">{{.Flash}}</div>{{end}}
 {{if .Error}}<div class="alert err">{{.Error}}</div>{{end}}

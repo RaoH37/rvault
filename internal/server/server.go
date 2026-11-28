@@ -44,6 +44,11 @@ type Server struct {
 	store  *store.Store
 	logger *slog.Logger
 	opts   Options
+
+	// Admin interface only.
+	sessions *sessionStore
+	limiter  *loginLimiter
+	argon    chan struct{} // single password-hashing slot
 }
 
 // NewAPI returns the handler of the JSON API, with all security middleware
@@ -63,20 +68,44 @@ func NewAPI(st *store.Store, logger *slog.Logger, opts Options) http.Handler {
 }
 
 // NewAdmin returns the handler of the admin interface, with all security
-// middleware applied.
+// middleware applied. Every page but the login page requires a session.
 func NewAdmin(st *store.Store, logger *slog.Logger, opts Options) http.Handler {
-	s := &Server{store: st, logger: logger.With("listener", "admin"), opts: opts}
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+	s := newAdmin(st, logger, opts, time.Now)
+	return s.middleware(s.adminRoutes())
+}
+
+// newAdmin builds the admin server with a clock, for tests.
+func newAdmin(st *store.Store, logger *slog.Logger, opts Options, now func() time.Time) *Server {
+	return &Server{
+		store:    st,
+		logger:   logger.With("listener", "admin"),
+		opts:     opts,
+		sessions: newSessionStore(now),
+		limiter:  newLoginLimiter(now),
+		argon:    make(chan struct{}, 1),
+	}
+}
+
+func (s *Server) adminRoutes() http.Handler {
+	private := http.NewServeMux()
+	private.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/admin", http.StatusFound)
 	})
-	mux.HandleFunc("GET /admin", s.adminList)
-	mux.HandleFunc("GET /admin/new", s.adminNew)
-	mux.HandleFunc("POST /admin/new", s.adminCreate)
-	mux.HandleFunc("GET /admin/{id}", s.adminEdit)
-	mux.HandleFunc("POST /admin/{id}", s.adminUpdate)
-	mux.HandleFunc("POST /admin/{id}/delete", s.adminDelete)
-	return s.middleware(mux)
+	private.HandleFunc("GET /admin", s.adminList)
+	private.HandleFunc("GET /admin/new", s.adminNew)
+	private.HandleFunc("POST /admin/new", s.adminCreate)
+	private.HandleFunc("GET /admin/account", s.accountForm)
+	private.HandleFunc("POST /admin/account", s.accountUpdate)
+	private.HandleFunc("POST /admin/logout", s.logout)
+	private.HandleFunc("GET /admin/{id}", s.adminEdit)
+	private.HandleFunc("POST /admin/{id}", s.adminUpdate)
+	private.HandleFunc("POST /admin/{id}/delete", s.adminDelete)
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /admin/login", s.loginForm)
+	mux.HandleFunc("POST /admin/login", s.login)
+	mux.Handle("/", s.requireSession(private))
+	return mux
 }
 
 // middleware wraps h, outermost first: log every request (including
@@ -395,18 +424,30 @@ type pageData struct {
 	Error   string
 	Flash   string
 	IsNew   bool
+
+	// LoginValue pre-fills login fields.
+	LoginValue string
+	// User is the signed-in admin; MustChange is set while the bootstrap
+	// credentials are in use. Both are filled in by render.
+	User       string
+	MustChange bool
 }
 
 var flashMessages = map[string]string{
 	"created": "Credential created.",
 	"updated": "Credential updated.",
 	"deleted": "Credential deleted.",
+	"account": "Account updated. Other sessions have been signed out.",
+	"logout":  "Signed out.",
 }
 
 // render executes the template into a buffer first, so that a template error
 // never results in a half-written page.
 func (s *Server) render(w http.ResponseWriter, r *http.Request, status int, name string, d pageData) {
 	d.Formats = store.Formats
+	if sess, _, ok := currentSession(r); ok {
+		d.User, d.MustChange = sess.login, sess.mustChange
+	}
 	var buf bytes.Buffer
 	if err := templates.ExecuteTemplate(&buf, name, d); err != nil {
 		s.logger.Error("render template", "template", name, "err", err)

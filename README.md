@@ -72,6 +72,28 @@ The passphrase is read from, in order: the systemd credential `passphrase`
 variable, or an interactive prompt. New passphrases must be at least 12
 characters long.
 
+## Admin interface
+
+The first sign-in uses the login `admin` and the **database passphrase**; you
+are then asked to choose an admin password, which must differ from the
+passphrase. From the account page you can change the login and the
+password; saving signs out every other session.
+
+- Sessions are kept in memory (a restart signs everybody out) and expire
+  after 30 minutes of inactivity, or 12 hours after sign-in.
+- After 5 failed sign-ins, a client must wait 1 s, then 2 s, 4 s... up to
+  15 minutes. More than 30 failures within a minute, from any client, lock
+  every sign-in for a minute.
+- Forgot the admin password? Stop the server and run
+  `credentials admin-reset` (it asks for the database passphrase); with the
+  Debian package:
+
+  ```sh
+  sudo systemctl stop credentials
+  sudo runuser -u credentials -- credentials admin-reset -config /etc/credentials/config.toml
+  sudo systemctl start credentials
+  ```
+
 ## API
 
 | Method | Route | Description |
@@ -159,8 +181,11 @@ sudo credentials-passphrase --change  # change it: stops the service, re-encrypt
   `allowed_hosts` (DNS rebinding); rejects cross-origin
   browser writes (CSRF). Responses are sent with `Cache-Control: no-store`, a
   strict Content-Security-Policy and anti-framing headers.
-- **Not covered**: there is no authentication, so any local process running on
-  the machine can query the API. Losing the passphrase means losing the
+- **Admin interface**: sign-in required; admin password hashed with Argon2id
+  and sealed with the vault key; session cookie `HttpOnly`, `Secure`,
+  `SameSite=Strict`; sign-ins are throttled.
+- **Not covered**: the API has no authentication yet, so any local process
+  running on the machine can query it. Losing the passphrase means losing the
   secrets.
 
 ## Development

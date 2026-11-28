@@ -11,7 +11,9 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/RaoH37/credentials/internal/store"
 	"github.com/RaoH37/credentials/internal/vault"
@@ -19,19 +21,82 @@ import (
 
 type handlers struct {
 	api, admin http.Handler
+	clock      *fakeClock
 }
+
+// fakeClock is a manually advanced clock for session and throttling tests.
+type fakeClock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *fakeClock) now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.t
+}
+
+func (c *fakeClock) advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.t = c.t.Add(d)
+}
+
+const (
+	testPassphrase    = "test passphrase"
+	testAdminPassword = "test admin password"
+)
 
 func newTestHandlers(t *testing.T, opts Options) (handlers, *store.Store) {
 	t.Helper()
 	st, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "test.db"),
-		[]byte("test passphrase"),
+		[]byte(testPassphrase),
 		store.WithKDFParams(vault.KDFParams{Time: 1, Memory: 8 * 1024, Threads: 1}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	return handlers{api: NewAPI(st, logger, opts), admin: NewAdmin(st, logger, opts)}, st
+	clock := &fakeClock{t: time.Unix(1_800_000_000, 0)}
+	admin := newAdmin(st, logger, opts, clock.now)
+	return handlers{api: NewAPI(st, logger, opts), admin: admin.middleware(admin.adminRoutes()), clock: clock}, st
+}
+
+// signIn sets the admin password, signs in and returns the Cookie header
+// pair to pass to do.
+func signIn(t *testing.T, h http.Handler, st *store.Store) []string {
+	t.Helper()
+	if err := st.AdminSet(context.Background(), "admin", []byte(testAdminPassword)); err != nil {
+		t.Fatal(err)
+	}
+	return login(t, h, "admin", testAdminPassword)
+}
+
+// login posts the login form and returns the Cookie header pair.
+func login(t *testing.T, h http.Handler, user, password string) []string {
+	t.Helper()
+	rec := postForm(t, h, "/admin/login", url.Values{"login": {user}, "password": {password}})
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("login %q: %d %s", user, rec.Code, rec.Body)
+	}
+	return cookieOf(t, rec)
+}
+
+func cookieOf(t *testing.T, rec *httptest.ResponseRecorder) []string {
+	t.Helper()
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == sessionCookie && c.Value != "" {
+			return []string{"Cookie", c.Name + "=" + c.Value}
+		}
+	}
+	t.Fatalf("no session cookie in response: %v", rec.Header())
+	return nil
+}
+
+func postForm(t *testing.T, h http.Handler, target string, form url.Values, headers ...string) *httptest.ResponseRecorder {
+	t.Helper()
+	return do(t, h, "POST", target, form.Encode(),
+		append([]string{"Content-Type", "application/x-www-form-urlencoded"}, headers...)...)
 }
 
 func newTestHandler(t *testing.T) (http.Handler, *store.Store) {
@@ -40,10 +105,12 @@ func newTestHandler(t *testing.T) (http.Handler, *store.Store) {
 	return h.api, st
 }
 
-func newAdminHandler(t *testing.T) (http.Handler, *store.Store) {
+// newAdminHandler returns the admin handler and the Cookie header pair of a
+// signed-in session.
+func newAdminHandler(t *testing.T) (http.Handler, *store.Store, []string) {
 	t.Helper()
 	h, st := newTestHandlers(t, Options{})
-	return h.admin, st
+	return h.admin, st, signIn(t, h.admin, st)
 }
 
 func do(t *testing.T, h http.Handler, method, target, body string, headers ...string) *httptest.ResponseRecorder {
@@ -164,7 +231,7 @@ func TestRejectsNonLocalHost(t *testing.T) {
 		for name, handler := range map[string]http.Handler{"api": h.api, "admin": h.admin} {
 			target := "/credentials"
 			if name == "admin" {
-				target = "/admin"
+				target = "/admin/login"
 			}
 			req := httptest.NewRequest("GET", target, nil)
 			req.Host = host
@@ -178,14 +245,15 @@ func TestRejectsNonLocalHost(t *testing.T) {
 }
 
 func TestListenersAreSeparate(t *testing.T) {
-	h, _ := newTestHandlers(t, Options{})
+	h, st := newTestHandlers(t, Options{})
 	if rec := do(t, h.api, "GET", "/admin", ""); rec.Code != http.StatusNotFound {
 		t.Errorf("admin on the API listener: got %d, want 404", rec.Code)
 	}
-	if rec := do(t, h.admin, "GET", "/credentials", ""); rec.Code != http.StatusNotFound {
+	cookie := signIn(t, h.admin, st)
+	if rec := do(t, h.admin, "GET", "/credentials", "", cookie...); rec.Code != http.StatusNotFound {
 		t.Errorf("API on the admin listener: got %d, want 404", rec.Code)
 	}
-	if rec := do(t, h.admin, "GET", "/", ""); rec.Code != http.StatusFound || rec.Header().Get("Location") != "/admin" {
+	if rec := do(t, h.admin, "GET", "/", "", cookie...); rec.Code != http.StatusFound || rec.Header().Get("Location") != "/admin" {
 		t.Errorf("admin root: got %d %q", rec.Code, rec.Header().Get("Location"))
 	}
 }
@@ -224,12 +292,12 @@ func TestClientIP(t *testing.T) {
 }
 
 func TestRejectsCrossOriginWrites(t *testing.T) {
-	h, st := newAdminHandler(t)
+	h, st, cookie := newAdminHandler(t)
 	if err := st.Create(context.Background(), &store.Credential{Name: "keep", Content: "x"}); err != nil {
 		t.Fatal(err)
 	}
 	rec := do(t, h, "POST", "/admin/1/delete", "",
-		"Sec-Fetch-Site", "cross-site", "Origin", "https://evil.example")
+		append([]string{"Sec-Fetch-Site", "cross-site", "Origin", "https://evil.example"}, cookie...)...)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("cross-site delete: got %d, want 403", rec.Code)
 	}
@@ -237,7 +305,7 @@ func TestRejectsCrossOriginWrites(t *testing.T) {
 		t.Fatalf("credential was deleted: %v", err)
 	}
 	// Same-origin browser requests are allowed.
-	rec = do(t, h, "POST", "/admin/1/delete", "", "Sec-Fetch-Site", "same-origin")
+	rec = do(t, h, "POST", "/admin/1/delete", "", append([]string{"Sec-Fetch-Site", "same-origin"}, cookie...)...)
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("same-origin delete: got %d", rec.Code)
 	}
@@ -245,7 +313,7 @@ func TestRejectsCrossOriginWrites(t *testing.T) {
 
 func TestSecurityHeaders(t *testing.T) {
 	h, _ := newTestHandlers(t, Options{})
-	for target, handler := range map[string]http.Handler{"/admin": h.admin, "/credentials": h.api} {
+	for target, handler := range map[string]http.Handler{"/admin/login": h.admin, "/credentials": h.api} {
 		rec := do(t, handler, "GET", target, "")
 		for k, v := range map[string]string{
 			"Cache-Control":          "no-store",
@@ -282,7 +350,7 @@ func TestSecurityHeaders(t *testing.T) {
 }
 
 func TestAdminForms(t *testing.T) {
-	h, st := newAdminHandler(t)
+	h, st, cookie := newAdminHandler(t)
 	ctx := context.Background()
 	form := url.Values{
 		"name":        {"FormSvc"},
@@ -290,7 +358,7 @@ func TestAdminForms(t *testing.T) {
 		"format":      {"yaml"},
 		"credentials": {"user: bob\r\npass: x\r\n"},
 	}
-	ct := []string{"Content-Type", "application/x-www-form-urlencoded"}
+	ct := append([]string{"Content-Type", "application/x-www-form-urlencoded"}, cookie...)
 
 	rec := do(t, h, "POST", "/admin/new", form.Encode(), ct...)
 	if rec.Code != http.StatusSeeOther {
@@ -304,7 +372,7 @@ func TestAdminForms(t *testing.T) {
 		t.Errorf("CRLF not normalized: %q", c.Content)
 	}
 
-	rec = do(t, h, "GET", "/admin", "")
+	rec = do(t, h, "GET", "/admin", "", cookie...)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "FormSvc") {
 		t.Fatalf("list: %d", rec.Code)
 	}
@@ -312,7 +380,7 @@ func TestAdminForms(t *testing.T) {
 		t.Error("description is not HTML-escaped")
 	}
 
-	rec = do(t, h, "GET", "/admin/1", "")
+	rec = do(t, h, "GET", "/admin/1", "", cookie...)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "user: bob") {
 		t.Fatalf("edit page: %d", rec.Code)
 	}
@@ -323,7 +391,7 @@ func TestAdminForms(t *testing.T) {
 		t.Fatalf("invalid update: %d", rec.Code)
 	}
 
-	if rec = do(t, h, "GET", "/admin/99", ""); rec.Code != http.StatusNotFound {
+	if rec = do(t, h, "GET", "/admin/99", "", cookie...); rec.Code != http.StatusNotFound {
 		t.Fatalf("missing credential page: %d", rec.Code)
 	}
 }

@@ -1,0 +1,20 @@
+{{template "header" .}}
+<div class="card narrow">
+  <h2 style="margin-top:0">Account</h2>
+  {{if .MustChange}}<div class="alert err">You signed in with the database passphrase. Choose an admin password to continue: it must differ from the passphrase.</div>{{end}}
+  <form method="post" action="/admin/account">
+    <label for="current_password">Current password{{if .MustChange}} <span class="muted">(the database passphrase)</span>{{end}}</label>
+    <input type="password" id="current_password" name="current_password" autocomplete="current-password" required {{if not .Error}}autofocus{{end}}>
+    <label for="login">Login</label>
+    <input type="text" id="login" name="login" value="{{.LoginValue}}" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+    <label for="new_password">New password {{if not .MustChange}}<span class="muted">(leave empty to keep the current one)</span>{{end}}</label>
+    <input type="password" id="new_password" name="new_password" autocomplete="new-password" minlength="12" {{if .MustChange}}required{{end}}>
+    <label for="confirm_password">Confirm the new password</label>
+    <input type="password" id="confirm_password" name="confirm_password" autocomplete="new-password">
+    <div class="actions">
+      <div><button class="btn primary" type="submit">Save</button>{{if not .MustChange}} <a class="btn" href="/admin">Cancel</a>{{end}}</div>
+    </div>
+  </form>
+  <p class="muted" style="margin-bottom:0">Saving signs out every other session.</p>
+</div>
+{{template "footer" .}}

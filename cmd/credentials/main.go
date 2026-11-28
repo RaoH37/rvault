@@ -6,6 +6,7 @@
 //	credentials [-config file] [-addr address] [-admin-addr address] [-db path]
 //	                                                         start the server
 //	credentials rekey [-config file] [-db path] [-stdin]    change the passphrase
+//	credentials admin-reset [-config file] [-db path]       reset the admin account
 //	credentials -version                                     print the version
 package main
 
@@ -33,8 +34,13 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, stderr io.Writer) error {
-	if len(args) > 0 && args[0] == "rekey" {
-		return runRekey(ctx, args[1:], stderr)
+	if len(args) > 0 {
+		switch args[0] {
+		case "rekey":
+			return runRekey(ctx, args[1:], stderr)
+		case "admin-reset":
+			return runAdminReset(ctx, args[1:], stderr)
+		}
 	}
 	return runServe(ctx, args, stderr)
 }
