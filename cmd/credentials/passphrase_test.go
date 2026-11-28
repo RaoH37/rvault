@@ -4,6 +4,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -60,6 +61,26 @@ func TestCheckNewPassphrase(t *testing.T) {
 	} {
 		if err := checkNewPassphrase([]byte(p)); (err == nil) != ok {
 			t.Errorf("checkNewPassphrase(%q) = %v, want ok=%v", p, err, ok)
+		}
+	}
+}
+
+func TestReadPassphraseLine(t *testing.T) {
+	for in, want := range map[string]string{
+		"secret":          "secret",
+		"secret\n":        "secret",
+		"secret\r\nnext":  "secret",
+		"with spaces \n":  "with spaces ",
+		"first\nsecond\n": "first",
+	} {
+		got, err := readPassphraseLine(strings.NewReader(in))
+		if err != nil || string(got) != want {
+			t.Errorf("%q: got %q %v, want %q", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"", "\n", strings.Repeat("a", maxPassphraseSize+10)} {
+		if _, err := readPassphraseLine(strings.NewReader(in)); err == nil {
+			t.Errorf("%.20q: accepted", in)
 		}
 	}
 }

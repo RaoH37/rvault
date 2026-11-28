@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"flag"
@@ -19,6 +21,7 @@ func runAdminReset(ctx context.Context, args []string, stderr io.Writer) error {
 	fs := flag.NewFlagSet("admin-reset", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	resolve := config.Flags(fs)
+	fromStdin := fs.Bool("stdin", false, "read the database passphrase from the first line of stdin")
 	fs.Usage = func() {
 		fmt.Fprint(fs.Output(), "Usage: credentials admin-reset [options]\n\n"+
 			"Resets the admin account: the next sign-in uses the login \""+store.DefaultAdminLogin+"\"\n"+
@@ -44,7 +47,12 @@ func runAdminReset(ctx context.Context, args []string, stderr io.Writer) error {
 	}
 
 	// Knowing the passphrase is what authorizes the reset.
-	pass, err := readPassphrase(false, stderr)
+	var pass []byte
+	if *fromStdin {
+		pass, err = readPassphraseLine(os.Stdin)
+	} else {
+		pass, err = readPassphrase(false, stderr)
+	}
 	if err != nil {
 		return err
 	}
@@ -65,4 +73,25 @@ func runAdminReset(ctx context.Context, args []string, stderr io.Writer) error {
 	}
 	fmt.Fprintf(stderr, "Admin account reset: sign in with %q and the database passphrase.\n", store.DefaultAdminLogin)
 	return nil
+}
+
+// readPassphraseLine reads a passphrase from the first line of r.
+func readPassphraseLine(r io.Reader) ([]byte, error) {
+	sc := bufio.NewScanner(io.LimitReader(r, maxPassphraseSize+2))
+	if !sc.Scan() {
+		if err := sc.Err(); err != nil {
+			return nil, fmt.Errorf("read stdin: %w", err)
+		}
+		return nil, errors.New("-stdin: no passphrase on stdin")
+	}
+	p := bytes.Clone(bytes.TrimRight(sc.Bytes(), "\r"))
+	switch {
+	case len(p) == 0:
+		return nil, errors.New("-stdin: empty passphrase")
+	case len(p) > maxPassphraseSize:
+		// The reader is bounded: a longer line was truncated.
+		clear(p)
+		return nil, fmt.Errorf("-stdin: passphrase longer than %d bytes", maxPassphraseSize)
+	}
+	return p, nil
 }

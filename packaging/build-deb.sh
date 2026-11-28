@@ -37,6 +37,8 @@ install -D -m 0644 packaging/credentials.service "$PKG/usr/lib/systemd/system/cr
 install -D -m 0644 packaging/sysusers.conf "$PKG/usr/lib/sysusers.d/credentials.conf"
 install -D -m 0755 packaging/encrypt-passphrase "$PKG/usr/lib/credentials/encrypt-passphrase"
 install -D -m 0755 packaging/credentials-passphrase "$PKG/usr/sbin/credentials-passphrase"
+install -D -m 0755 packaging/credentials-admin-reset "$PKG/usr/sbin/credentials-admin-reset"
+install -D -m 0755 contrib/credentials-curl "$PKG/usr/share/doc/credentials/examples/credentials-curl"
 install -D -m 0644 packaging/config.toml "$PKG/etc/credentials/config.toml"
 install -D -m 0644 README.md "$PKG/usr/share/doc/credentials/README.md"
 install -D -m 0644 LICENSE "$PKG/usr/share/doc/credentials/copyright"

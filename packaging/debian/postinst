@@ -19,6 +19,11 @@ configure)
 	# Earlier versions of encrypt-passphrase set /etc/credentials to 0700,
 	# which prevented the service user from reading config.toml.
 	chmod 0755 /etc/credentials
+	# Only root may change the configuration; the service may read it.
+	if [ -e /etc/credentials/config.toml ]; then
+		chown root:credentials /etc/credentials/config.toml
+		chmod 0640 /etc/credentials/config.toml
+	fi
 
 	if [ ! -e "$CRED" ]; then
 		db_get credentials/passphrase || true
@@ -41,6 +46,20 @@ configure)
 	if [ ! -e "$CRED" ]; then
 		echo "credentials: no passphrase configured, the service will not start."
 		echo "credentials: run \"sudo credentials-passphrase\"."
+	fi
+
+	# $2 is the previously configured version, empty on first install.
+	if [ -n "${2:-}" ] && dpkg --compare-versions "$2" lt 0.3.0; then
+		cat <<-'EOF'
+		credentials: version 0.3.0 changes how the service is used:
+		credentials:  - the admin interface moved to http://localhost:12346/admin and
+		credentials:    requires a sign-in: login "admin" + database passphrase the first
+		credentials:    time, then choose an admin password;
+		credentials:  - every API request must be signed by an SSH key registered on the
+		credentials:    admin "API keys" page: use "credentials client" or
+		credentials:    /usr/share/doc/credentials/examples/credentials-curl.
+		credentials: See /usr/share/doc/credentials/README.md.
+		EOF
 	fi
 	;;
 esac

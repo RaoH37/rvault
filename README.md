@@ -87,15 +87,10 @@ password; saving signs out every other session.
 - After 5 failed sign-ins, a client must wait 1 s, then 2 s, 4 s... up to
   15 minutes. More than 30 failures within a minute, from any client, lock
   every sign-in for a minute.
-- Forgot the admin password? Stop the server and run
-  `credentials admin-reset` (it asks for the database passphrase); with the
-  Debian package:
-
-  ```sh
-  sudo systemctl stop credentials
-  sudo runuser -u credentials -- credentials admin-reset -config /etc/credentials/config.toml
-  sudo systemctl start credentials
-  ```
+- Forgot the admin password? With the Debian package, run
+  `sudo credentials-admin-reset`; otherwise stop the server and run
+  `credentials admin-reset` (it asks for the database passphrase). The next
+  sign-in is again `admin` + database passphrase.
 
 ## API
 
@@ -198,8 +193,8 @@ file (`secure_delete`, WAL truncated).
 ## Debian package and systemd service
 
 ```sh
-make deb VERSION=0.2.0                      # runs the tests, then builds dist/credentials_0.2.0_amd64.deb
-sudo apt install ./dist/credentials_0.2.0_amd64.deb
+make deb                  # version from the latest git tag; runs the tests, then builds dist/credentials_<version>_<arch>.deb
+make install              # builds, then installs it with apt
 ```
 
 - **Install**: creates the `credentials` system user and `/var/lib/credentials`
@@ -207,8 +202,10 @@ sudo apt install ./dist/credentials_0.2.0_amd64.deb
   `credentials.service` at boot.
 - **Upgrade**: build a higher version and `apt install` it again; the service
   restarts with the new binary, the configuration and passphrase are kept.
-- **Configuration**: `/etc/credentials/config.toml` (see above), then
-  `sudo systemctl restart credentials`.
+- **Configuration**: `/etc/credentials/config.toml` (see above; owned by
+  `root:credentials`, mode 0640), then `sudo systemctl restart credentials`.
+- **Commands**: `credentials-passphrase` (see below), `credentials-admin-reset`;
+  the shell client is in `/usr/share/doc/credentials/examples/credentials-curl`.
 - **Logs**: `journalctl -u credentials -f`
 - **Removal**: `sudo apt remove credentials`; `apt purge` also deletes the
   configuration and the encrypted passphrase. The database in
@@ -233,12 +230,85 @@ sudo credentials-passphrase --change  # change it: stops the service, re-encrypt
                                       # database, updates the .cred file, restarts
 ```
 
+### Upgrading from 0.2.x
+
+Version 0.3.0 secures the API and the admin interface; scripts must be
+updated:
+
+1. The admin interface moved to <http://localhost:12346/admin>. Sign in with
+   `admin` and the database passphrase, then choose an admin password.
+2. Create a key (`ssh-keygen -t ed25519 -f ~/.ssh/credentials_api`) and add
+   its `.pub` on the **API keys** page.
+3. Replace `curl localhost:12345/...` with `credentials client ...` (or
+   `credentials-curl`): unsigned requests now get `401`.
+
+The database is upgraded in place on first start (new tables only). Older
+versions can still read the credentials, but should not be used to change
+the passphrase: they would not re-encrypt the admin account and API keys.
+
+## Exposing the server
+
+By default both listeners are on loopback. To reach the API from other
+machines, keep the admin interface on loopback (use `ssh -L 12346:localhost:12346`
+to administer remotely) and choose one of:
+
+**Native HTTPS**
+
+```toml
+addr = "0.0.0.0:12345"
+tls = "on"
+tls_cert = "/etc/credentials/tls.crt"
+tls_key = "credential:tls.key"
+allowed_hosts = ["vault.example"]
+```
+
+**Behind a reverse proxy** (TLS terminated by nginx on the same machine)
+
+```toml
+addr = "127.0.0.1:12345"
+tls = "proxy"
+trusted_proxies = ["127.0.0.1"]
+allowed_hosts = ["vault.example"]
+```
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name vault.example;
+    # ssl_certificate ...; ssl_certificate_key ...;
+    client_max_body_size 4m;
+    location / {
+        proxy_pass http://127.0.0.1:12345;   # no URI part: the request URI is passed unchanged
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+}
+```
+
+The request URI and host name are signed: the proxy must forward them
+unchanged (the port may differ). A path prefix (`/vault/...`) is not
+supported.
+
+The systemd unit only allows loopback traffic. Open it, and hand the TLS key
+to the service, with a drop-in (`sudo systemctl edit credentials`):
+
+```ini
+[Service]
+IPAddressAllow=192.168.1.0/24
+LoadCredential=tls.key:/etc/credentials/tls.key
+```
+
+Keep `/etc/credentials/tls.key` owned by root, mode 0600: systemd reads it
+and gives the service a private copy. Restart the service after a
+certificate renewal.
+
 ## Security model
 
 - **At rest**: the `credentials` column is encrypted (AES-256-GCM, Argon2id
   key). Each ciphertext is bound to its row id (associated data), so values
   cannot be swapped between rows. Names, descriptions and formats are **not**
-  encrypted. Database files are created with owner-only permissions.
+  encrypted. The admin account and the API keys are sealed with the same
+  key. Database files are created with owner-only permissions.
 - **Network**: the API and the admin interface are separate listeners;
   plain HTTP is refused on non-loopback addresses; optional HTTPS (TLS 1.3,
   HSTS); rejects requests whose `Host` header is neither local nor listed in
