@@ -4,6 +4,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"net/netip"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/RaoH37/credentials/internal/store"
@@ -53,16 +55,41 @@ type Server struct {
 	logger *slog.Logger
 	opts   Options
 
+	now func() time.Time
+
 	// Admin interface only.
 	sessions *sessionStore
 	limiter  *loginLimiter
 	argon    chan struct{} // single password-hashing slot
+
+	// API only.
+	started time.Time
+	nonces  *nonceCache
+	touchMu sync.Mutex
+	touched map[int64]time.Time // last recorded use per key
 }
 
 // NewAPI returns the handler of the JSON API, with all security middleware
-// applied.
+// applied. Every request must be signed by an API key.
 func NewAPI(st *store.Store, logger *slog.Logger, opts Options) http.Handler {
-	s := &Server{store: st, logger: logger.With("listener", "api"), opts: opts}
+	s := newAPI(st, logger, opts, time.Now)
+	return s.middleware(s.authenticate(s.apiRoutes()))
+}
+
+// newAPI builds the API server with a clock, for tests.
+func newAPI(st *store.Store, logger *slog.Logger, opts Options, now func() time.Time) *Server {
+	return &Server{
+		store:   st,
+		logger:  logger.With("listener", "api"),
+		opts:    opts,
+		now:     now,
+		started: now().Truncate(time.Second),
+		nonces:  &nonceCache{m: make(map[string]int64)},
+		touched: make(map[int64]time.Time),
+	}
+}
+
+func (s *Server) apiRoutes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /credentials", s.apiList)
 	mux.HandleFunc("GET /credentials/{id}", s.apiGet)
@@ -72,7 +99,7 @@ func NewAPI(st *store.Store, logger *slog.Logger, opts Options) http.Handler {
 	mux.HandleFunc("POST /credentials", s.apiCreate)
 	mux.HandleFunc("PUT /credentials/{id}", s.apiUpdate)
 	mux.HandleFunc("DELETE /credentials/{id}", s.apiDelete)
-	return s.middleware(mux)
+	return mux
 }
 
 // NewAdmin returns the handler of the admin interface, with all security
@@ -88,6 +115,7 @@ func newAdmin(st *store.Store, logger *slog.Logger, opts Options, now func() tim
 		store:    st,
 		logger:   logger.With("listener", "admin"),
 		opts:     opts,
+		now:      now,
 		sessions: newSessionStore(now),
 		limiter:  newLoginLimiter(now),
 		argon:    make(chan struct{}, 1),
@@ -239,14 +267,20 @@ func (s *Server) logRequests(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
-		next.ServeHTTP(rec, r)
+		info := &requestInfo{}
+		next.ServeHTTP(rec, r.WithContext(context.WithValue(r.Context(), requestInfoKey{}, info)))
 		// Never log query strings or bodies: they may contain secrets.
-		s.logger.Info("request",
+		attrs := []any{
 			"remote", clientIP(r, s.opts.TrustedProxies),
 			"method", r.Method,
 			"path", r.URL.Path,
 			"status", rec.status,
-			"duration", time.Since(start).Round(time.Microsecond))
+			"duration", time.Since(start).Round(time.Microsecond),
+		}
+		if info.key != "" {
+			attrs = append(attrs, "key", info.key)
+		}
+		s.logger.Info("request", attrs...)
 	})
 }
 

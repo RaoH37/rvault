@@ -106,12 +106,18 @@ func TestValidate(t *testing.T) {
 		{"proxy host bits", func(c *Config) { c.TLS, c.TrustedProxies = TLSProxy, []string{"10.0.0.1/8"} }, false},
 		{"invalid allowed host", func(c *Config) { c.AllowedHosts = []string{"vault.example:443"} }, false},
 		{"allowed host with scheme", func(c *Config) { c.AllowedHosts = []string{"https://vault.example"} }, false},
-		// Temporary: exposure is refused until authentication exists.
 		{"tls on, not loopback", func(c *Config) {
 			c.TLS, c.TLSCert, c.TLSKey, c.Addr = TLSOn, "/a", "/b", "0.0.0.0:443"
-		}, false},
-		{"proxy mode", func(c *Config) { c.TLS, c.TrustedProxies = TLSProxy, []string{"127.0.0.1"} }, false},
-		{"allowed hosts", func(c *Config) { c.AllowedHosts = []string{"vault.example"} }, false},
+		}, true},
+		{"tls on, admin not loopback", func(c *Config) {
+			c.TLS, c.TLSCert, c.TLSKey, c.AdminAddr = TLSOn, "/a", "/b", "[::]:8443"
+		}, true},
+		{"proxy mode", func(c *Config) { c.TLS, c.TrustedProxies = TLSProxy, []string{"127.0.0.1"} }, true},
+		{"proxy mode, not loopback", func(c *Config) {
+			c.TLS, c.TrustedProxies, c.Addr = TLSProxy, []string{"10.0.0.0/8"}, "10.0.0.5:12345"
+		}, true},
+		{"allowed hosts", func(c *Config) { c.AllowedHosts = []string{"vault.example", "192.0.2.10"} }, true},
+		{"plain http, not loopback", func(c *Config) { c.Addr = "0.0.0.0:12345" }, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

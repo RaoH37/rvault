@@ -174,25 +174,6 @@ func (c Config) Validate() error {
 			}
 		}
 	}
-	return c.checkNotExposed()
-}
-
-// checkNotExposed refuses any setting that would make the server reachable
-// from other machines while the API and the admin interface have no
-// authentication. It is lifted once authentication is implemented.
-func (c Config) checkNotExposed() error {
-	const why = "not available until the API and the admin interface require authentication"
-	for _, l := range c.listeners() {
-		if err := CheckLoopback(l.addr); err != nil {
-			return fmt.Errorf("%s: %w: listening on other interfaces is %s", l.name, err, why)
-		}
-	}
-	if c.TLS == TLSProxy {
-		return fmt.Errorf("tls = %q is %s", TLSProxy, why)
-	}
-	if len(c.AllowedHosts) > 0 {
-		return fmt.Errorf("allowed_hosts is %s", why)
-	}
 	return nil
 }
 

@@ -1,7 +1,10 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -15,6 +18,9 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/crypto/ssh"
+
+	"github.com/RaoH37/credentials/internal/apisig"
 	"github.com/RaoH37/credentials/internal/store"
 	"github.com/RaoH37/credentials/internal/vault"
 )
@@ -22,6 +28,61 @@ import (
 type handlers struct {
 	api, admin http.Handler
 	clock      *fakeClock
+	st         *store.Store
+	t          *testing.T
+}
+
+// signed returns the API handler wrapped so that every request without an
+// Authorization header is signed by a read-write test key, registered on
+// first use.
+func (h handlers) signed() http.Handler {
+	h.t.Helper()
+	signer := registerKey(h.t, h.st, store.PermReadWrite)
+	return autoSign{next: h.api, signer: signer, clock: h.clock}
+}
+
+type autoSign struct {
+	next   http.Handler
+	signer ssh.Signer
+	clock  *fakeClock
+}
+
+func (a autoSign) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("Authorization") == "" {
+		body, _ := io.ReadAll(r.Body)
+		auth, err := apisig.SignRequest(a.signer, r.Method, r.URL.RequestURI(), r.Host, body, a.clock.now())
+		if err != nil {
+			panic(err)
+		}
+		r.Header.Set("Authorization", auth)
+		r.Body = io.NopCloser(bytes.NewReader(body))
+	}
+	a.next.ServeHTTP(w, r)
+}
+
+// registerKey creates an Ed25519 key, registers it with perm and returns
+// its signer.
+func registerKey(t *testing.T, st *store.Store, perm store.Permission) ssh.Signer {
+	t.Helper()
+	signer := newSSHSigner(t)
+	line := string(ssh.MarshalAuthorizedKey(signer.PublicKey()))
+	if _, err := st.KeyAdd(context.Background(), "test-"+ssh.FingerprintSHA256(signer.PublicKey())[7:15], line, perm); err != nil {
+		t.Fatal(err)
+	}
+	return signer
+}
+
+func newSSHSigner(t *testing.T) ssh.Signer {
+	t.Helper()
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := ssh.NewSignerFromKey(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return signer
 }
 
 // fakeClock is a manually advanced clock for session and throttling tests.
@@ -59,7 +120,14 @@ func newTestHandlers(t *testing.T, opts Options) (handlers, *store.Store) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	clock := &fakeClock{t: time.Unix(1_800_000_000, 0)}
 	admin := newAdmin(st, logger, opts, clock.now)
-	return handlers{api: NewAPI(st, logger, opts), admin: admin.middleware(admin.adminRoutes()), clock: clock}, st
+	api := newAPI(st, logger, opts, clock.now)
+	return handlers{
+		api:   api.middleware(api.authenticate(api.apiRoutes())),
+		admin: admin.middleware(admin.adminRoutes()),
+		clock: clock,
+		st:    st,
+		t:     t,
+	}, st
 }
 
 // signIn sets the admin password, signs in and returns the Cookie header
@@ -99,10 +167,11 @@ func postForm(t *testing.T, h http.Handler, target string, form url.Values, head
 		append([]string{"Content-Type", "application/x-www-form-urlencoded"}, headers...)...)
 }
 
+// newTestHandler returns the API handler, signing requests automatically.
 func newTestHandler(t *testing.T) (http.Handler, *store.Store) {
 	t.Helper()
 	h, st := newTestHandlers(t, Options{})
-	return h.api, st
+	return h.signed(), st
 }
 
 // newAdminHandler returns the admin handler and the Cookie header pair of a
@@ -211,6 +280,7 @@ func TestAPIErrors(t *testing.T) {
 
 func TestRejectsNonLocalHost(t *testing.T) {
 	h, _ := newTestHandlers(t, Options{AllowedHosts: []string{"vault.example"}})
+	api := h.signed()
 	for host, want := range map[string]int{
 		"localhost:12345":      http.StatusOK,
 		"LOCALHOST":            http.StatusOK,
@@ -228,7 +298,7 @@ func TestRejectsNonLocalHost(t *testing.T) {
 		"":                     http.StatusForbidden,
 		"[::ffff:127.0.0.1]:1": http.StatusOK,
 	} {
-		for name, handler := range map[string]http.Handler{"api": h.api, "admin": h.admin} {
+		for name, handler := range map[string]http.Handler{"api": api, "admin": h.admin} {
 			target := "/credentials"
 			if name == "admin" {
 				target = "/admin/login"
@@ -246,7 +316,7 @@ func TestRejectsNonLocalHost(t *testing.T) {
 
 func TestListenersAreSeparate(t *testing.T) {
 	h, st := newTestHandlers(t, Options{})
-	if rec := do(t, h.api, "GET", "/admin", ""); rec.Code != http.StatusNotFound {
+	if rec := do(t, h.signed(), "GET", "/admin", ""); rec.Code != http.StatusNotFound {
 		t.Errorf("admin on the API listener: got %d, want 404", rec.Code)
 	}
 	cookie := signIn(t, h.admin, st)

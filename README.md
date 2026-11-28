@@ -1,16 +1,19 @@
 # credentials
 
-A local credentials vault for development: an HTTP JSON API and an admin
-interface backed by an encrypted SQLite database.
+A credentials vault: an HTTP JSON API and an admin interface backed by an
+encrypted SQLite database.
 
 - Single static Go binary, pure-Go SQLite (`modernc.org/sqlite`): **no CGO, no
   system dependency**.
 - The secret content of each credential is encrypted with **AES-256-GCM**; the
   key is derived from a passphrase with **Argon2id**.
-- Listens on loopback only; meant for a single developer workstation.
+- API requests are **signed with an SSH key** (Ed25519, ssh-agent and FIDO
+  keys supported); the admin interface requires a sign-in.
+- Loopback only by default; can be exposed over HTTPS or behind a reverse
+  proxy.
 
 ```console
-$ curl -s localhost:12345/credentials/1
+$ api GET /credentials/1      # signed request, see "Signing requests"
 {
   "id": 1,
   "name": "MyWebService",
@@ -64,9 +67,6 @@ allowed_hosts = ["vault.example"]
 With `tls = "off"`, both listeners must be on loopback addresses. The
 certificate is loaded at start-up: restart the service after a renewal.
 
-> Until authentication is implemented, non-loopback addresses,
-> `tls = "proxy"` and `allowed_hosts` are refused.
-
 The passphrase is read from, in order: the systemd credential `passphrase`
 (`$CREDENTIALS_DIRECTORY/passphrase`), the `CREDENTIALS_PASSPHRASE` environment
 variable, or an interactive prompt. New passphrases must be at least 12
@@ -99,6 +99,10 @@ password; saving signs out every other session.
 
 ## API
 
+Every request must be signed by a key registered on the admin **API keys**
+page; `read` keys may only `GET`. Unsigned or invalid requests get
+`401 Unauthorized` (the reason is logged, never returned).
+
 | Method | Route | Description |
 |---|---|---|
 | GET | `/credentials` | list (without secrets) |
@@ -112,15 +116,53 @@ password; saving signs out every other session.
 Formats: `txt`, `json`, `yaml`, `toml`, `env`, `pem`. JSON, YAML, TOML and PEM
 content is validated when saved.
 
-```sh
-curl -s localhost:12345/by-name/MyWebService/raw > config.json
-curl -s -X POST localhost:12345/credentials \
-  -H 'Content-Type: application/json' \
-  -d '{"name":"api-token","format":"txt","credentials":"tok-123"}'
-```
-
 Limits: name ≤ 128 characters (no `/`), description ≤ 1024 characters,
 content ≤ 1 MiB.
+
+### Signing requests
+
+The client signs, with its SSH private key, the following lines joined by
+`\n` (no trailing newline):
+
+```
+credentials-sig-v1
+<METHOD>                      e.g. GET
+<path and query, as sent>     e.g. /by-name/db/raw
+<host, lowercase, no port>    e.g. localhost
+<ts>                          Unix time in seconds (±60 s from the server clock)
+<nonce>                       16-128 random characters [A-Za-z0-9_-], never reused
+<keyid>                       SHA256 fingerprint of the key (ssh-keygen -l)
+sha-256=:<base64 SHA-256 of the body>:    (of the empty string for GET/DELETE)
+```
+
+The signature is an SSHSIG signature (`ssh-keygen -Y sign`) with the
+namespace `credentials-api`, sent in base64 (without the armor lines):
+
+```
+Authorization: Signature keyid="SHA256:...", ts="1764331200", nonce="...", sig="U1NIU0lH..."
+```
+
+An optional `Content-Digest` header, if present, must match the body. The
+server rejects a nonce it has already seen, a timestamp outside the window
+or older than its own start, and a signature by any key other than the one
+named by `keyid`.
+
+A minimal client in shell (`curl`, `ssh-keygen`, `openssl`):
+
+```sh
+api() { # usage: api METHOD PATH [JSON BODY]
+  local m=$1 p=$2 body=${3-} key=~/.ssh/credentials_api ts nonce fp digest sig
+  ts=$(date +%s); nonce=$(head -c 18 /dev/urandom | base64 | tr '+/' '-_')
+  fp=$(ssh-keygen -lf "$key.pub" | cut -d' ' -f2)
+  digest="sha-256=:$(printf '%s' "$body" | openssl dgst -sha256 -binary | base64):"
+  sig=$(printf 'credentials-sig-v1\n%s\n%s\n%s\n%s\n%s\n%s\n%s' "$m" "$p" localhost "$ts" "$nonce" "$fp" "$digest" |
+    ssh-keygen -Y sign -q -f "$key" -n credentials-api - | sed '1d;$d' | tr -d '\n')
+  curl -s -X "$m" -H "Authorization: Signature keyid=\"$fp\", ts=\"$ts\", nonce=\"$nonce\", sig=\"$sig\"" \
+    ${body:+-H 'Content-Type: application/json' --data-binary "$body"} "http://localhost:12345$p"
+}
+api GET /by-name/MyWebService/raw > config.json
+api POST /credentials '{"name":"api-token","format":"txt","credentials":"tok-123"}'
+```
 
 ## Changing the passphrase
 
@@ -184,12 +226,20 @@ sudo credentials-passphrase --change  # change it: stops the service, re-encrypt
   `allowed_hosts` (DNS rebinding); rejects cross-origin
   browser writes (CSRF). Responses are sent with `Cache-Control: no-store`, a
   strict Content-Security-Policy and anti-framing headers.
+- **API**: every request is signed with an SSH key over its method, path,
+  host, body digest, a timestamp and a nonce, so it cannot be modified,
+  redirected or replayed. Keys have a `read` or `read-write` permission;
+  their records are sealed with the vault key, so editing the database
+  file cannot grant or restore access. Each request is logged with the name
+  of the key.
 - **Admin interface**: sign-in required; admin password hashed with Argon2id
   and sealed with the vault key; session cookie `HttpOnly`, `Secure`,
   `SameSite=Strict`; sign-ins are throttled.
-- **Not covered**: the API has no authentication yet, so any local process
-  running on the machine can query it. Losing the passphrase means losing the
-  secrets.
+- **Not covered**: anyone who can read a client's private key can use the
+  API with its permission (protect it with a passphrase, ssh-agent or a
+  FIDO key). Signatures authenticate requests but do not encrypt them: use
+  TLS whenever the server is not on loopback. Losing the passphrase means
+  losing the secrets.
 
 ## Development
 

@@ -10,7 +10,8 @@ admin_addr = "127.0.0.1:12346"
 
 # TLS: "off" (plain HTTP, loopback addresses only), "on" (HTTPS, TLS 1.3) or
 # "proxy" (plain HTTP behind a TLS-terminating reverse proxy).
-# Until authentication is implemented, only loopback addresses are accepted.
+# Exposing the server also requires allowing the network in systemd
+# ("sudo systemctl edit credentials"): IPAddressAllow=any (or a range).
 tls = "off"
 
 # With tls = "on": PEM files. "credential:NAME" reads a systemd credential;
