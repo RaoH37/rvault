@@ -35,6 +35,8 @@
   .nav { display:flex; gap:8px; align-items:center; } .nav form { margin:0; }
   input[type=password] { width:100%; padding:8px 10px; border:1px solid var(--border); border-radius:6px; background:var(--bg); color:var(--fg); font:inherit; }
   .narrow { max-width:420px; margin:0 auto; }
+  .tag.ok { color:var(--ok); border-color:var(--ok); } .tag.err { color:var(--danger); border-color:var(--danger); }
+  .fp { word-break:break-all; } tr.revoked td { opacity:.6; }
   @media (max-width:600px) { .row { flex-direction:column; gap:0; } .hide-sm { display:none; } }
 </style>
 </head>
@@ -43,6 +45,7 @@
   <a href="/admin">Credentials</a>
   {{if .User}}<nav class="nav">
     {{if not .MustChange}}<a class="btn primary" href="/admin/new">+ New</a>
+    <a class="btn" href="/admin/keys">API keys</a>
     <a class="btn" href="/admin/account" title="Account settings">{{.User}}</a>{{end}}
     <form method="post" action="/admin/logout"><button class="btn" type="submit">Sign out</button></form>
   </nav>{{end}}

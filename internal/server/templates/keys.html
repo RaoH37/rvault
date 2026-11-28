@@ -1,0 +1,47 @@
+{{template "header" .}}
+<div class="card">
+  <h2 style="margin-top:0">API keys</h2>
+  <p class="muted">Clients sign each API request with the private key matching one of these public keys.</p>
+{{if .Keys}}
+<table>
+  <thead><tr><th>Name</th><th>Permission</th><th>Fingerprint</th><th class="hide-sm">Added</th><th class="hide-sm">Last used</th><th>Status</th><th></th></tr></thead>
+  <tbody>
+  {{range .Keys}}
+    <tr{{if .Revoked}} class="revoked"{{end}}>
+      <td>{{.Name}}{{if .Comment}}<br><span class="muted">{{.Comment}}</span>{{end}}</td>
+      <td>{{if .Permission}}<span class="tag">{{.Permission}}</span>{{end}}</td>
+      <td class="mono fp">{{.Fingerprint}}{{if .Type}}<br><span class="muted">{{.Type}}</span>{{end}}</td>
+      <td class="hide-sm muted">{{date .CreatedAt}}</td>
+      <td class="hide-sm muted">{{date .LastUsedAt}}</td>
+      <td>{{if .Corrupted}}<span class="tag err" title="The record does not match its encrypted copy: the database may have been tampered with.">integrity check failed</span>
+          {{else if .Revoked}}<span class="tag">revoked {{date .RevokedAt}}</span>
+          {{else}}<span class="tag ok">active</span>{{end}}</td>
+      <td>{{if not .Revoked}}<form method="post" action="/admin/keys/{{.ID}}/revoke" style="margin:0">
+        <button class="btn danger" type="submit">Revoke</button></form>{{end}}</td>
+    </tr>
+  {{end}}
+  </tbody>
+</table>
+{{else}}
+<p class="muted">No API keys yet.</p>
+{{end}}
+</div>
+
+<div class="card" style="margin-top:20px">
+  <h3 style="margin-top:0">Add a key</h3>
+  <form method="post" action="/admin/keys">
+    <div class="row">
+      <div><label for="name">Name</label><input type="text" id="name" name="name" value="{{.KeyForm.Name}}" placeholder="e.g. ci-runner" required></div>
+      <div style="flex:0 0 160px"><label for="permission">Permission</label>
+        <select id="permission" name="permission">
+          {{$cur := .KeyForm.Permission}}{{range .Permissions}}<option value="{{.}}" {{if eq . $cur}}selected{{end}}>{{.}}</option>{{end}}
+        </select>
+      </div>
+    </div>
+    <label for="public_key">Public key <span class="muted">(one line: ssh-ed25519 or sk-ssh-ed25519@openssh.com)</span></label>
+    <textarea id="public_key" name="public_key" spellcheck="false" autocomplete="off" style="min-height:90px" placeholder="ssh-ed25519 AAAA... user@host" required>{{.KeyForm.PublicKey}}</textarea>
+    <p class="muted">Generate one with: <code>ssh-keygen -t ed25519 -f ~/.ssh/credentials_api</code>, then paste the content of <code>~/.ssh/credentials_api.pub</code>.</p>
+    <div class="actions"><button class="btn primary" type="submit">Add key</button></div>
+  </form>
+</div>
+{{template "footer" .}}

@@ -23,7 +23,15 @@ import (
 //go:embed templates/*.html
 var templateFS embed.FS
 
-var templates = template.Must(template.ParseFS(templateFS, "templates/*.html"))
+var templates = template.Must(template.New("").Funcs(template.FuncMap{
+	// date formats a timestamp for the admin pages; zero means never.
+	"date": func(t time.Time) string {
+		if t.IsZero() {
+			return "never"
+		}
+		return t.Local().Format("2006-01-02 15:04")
+	},
+}).ParseFS(templateFS, "templates/*.html"))
 
 // maxBodySize bounds request bodies: the largest credential plus room for
 // the other fields and encoding overhead (form URL-encoding can triple size).
@@ -97,6 +105,9 @@ func (s *Server) adminRoutes() http.Handler {
 	private.HandleFunc("GET /admin/account", s.accountForm)
 	private.HandleFunc("POST /admin/account", s.accountUpdate)
 	private.HandleFunc("POST /admin/logout", s.logout)
+	private.HandleFunc("GET /admin/keys", s.keysList)
+	private.HandleFunc("POST /admin/keys", s.keysAdd)
+	private.HandleFunc("POST /admin/keys/{id}/revoke", s.keysRevoke)
 	private.HandleFunc("GET /admin/{id}", s.adminEdit)
 	private.HandleFunc("POST /admin/{id}", s.adminUpdate)
 	private.HandleFunc("POST /admin/{id}/delete", s.adminDelete)
@@ -427,6 +438,11 @@ type pageData struct {
 
 	// LoginValue pre-fills login fields.
 	LoginValue string
+
+	// API keys page.
+	Keys        []store.APIKey
+	Permissions []store.Permission
+	KeyForm     keyForm
 	// User is the signed-in admin; MustChange is set while the bootstrap
 	// credentials are in use. Both are filled in by render.
 	User       string
@@ -439,6 +455,9 @@ var flashMessages = map[string]string{
 	"deleted": "Credential deleted.",
 	"account": "Account updated. Other sessions have been signed out.",
 	"logout":  "Signed out.",
+
+	"key-added":   "API key added.",
+	"key-revoked": "API key revoked.",
 }
 
 // render executes the template into a buffer first, so that a template error

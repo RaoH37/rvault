@@ -79,6 +79,9 @@ are then asked to choose an admin password, which must differ from the
 passphrase. From the account page you can change the login and the
 password; saving signs out every other session.
 
+- The **API keys** page registers the OpenSSH public keys (`ssh-ed25519`
+  or `sk-ssh-ed25519@openssh.com`) allowed to use the API, each with a
+  `read` or `read-write` permission, and revokes them.
 - Sessions are kept in memory (a restart signs everybody out) and expire
   after 30 minutes of inactivity, or 12 hours after sign-in.
 - After 5 failed sign-ins, a client must wait 1 s, then 2 s, 4 s... up to
