@@ -13,7 +13,7 @@ encrypted SQLite database.
   proxy.
 
 ```console
-$ api GET /credentials/1      # signed request, see "Signing requests"
+$ credentials client get 1
 {
   "id": 1,
   "name": "MyWebService",
@@ -119,6 +119,42 @@ content is validated when saved.
 Limits: name ≤ 128 characters (no `/`), description ≤ 1024 characters,
 content ≤ 1 MiB.
 
+### Client
+
+```sh
+ssh-keygen -t ed25519 -f ~/.ssh/credentials_api   # then add the .pub on the admin "API keys" page
+
+credentials client list
+credentials client raw MyWebService > config.json
+credentials client get 3
+credentials client create -name api-token -format txt -file token.txt   # or from stdin
+credentials client update api-token -description "CI token"             # only the given fields
+credentials client delete api-token
+```
+
+An all-digit reference is an id, anything else a name. Configuration, in
+`~/.config/credentials/client.toml` (or `CREDENTIALS_URL`, `CREDENTIALS_KEY`,
+`CREDENTIALS_CA`, or `-url`, `-key`, `-ca`):
+
+```toml
+url = "https://vault.example"     # default http://localhost:12345
+key = "~/.ssh/credentials_api"
+ca = "/etc/ssl/my-ca.pem"         # optional extra CA
+```
+
+When `ssh-agent` holds the key, the agent signs (the private key never
+leaves it; FIDO keys work this way, with a touch per request); otherwise
+the key file is read, asking for its passphrase if needed. The client
+refuses plain HTTP to a non-loopback host and never follows redirects.
+
+Without the binary, [`contrib/credentials-curl`](contrib/credentials-curl)
+does the same with `curl`, `openssl` and `ssh-keygen`:
+
+```sh
+CREDENTIALS_KEY=~/.ssh/credentials_api contrib/credentials-curl GET /by-name/MyWebService/raw
+contrib/credentials-curl POST /credentials '{"name":"t","format":"txt","credentials":"tok"}'
+```
+
 ### Signing requests
 
 The client signs, with its SSH private key, the following lines joined by
@@ -146,23 +182,6 @@ An optional `Content-Digest` header, if present, must match the body. The
 server rejects a nonce it has already seen, a timestamp outside the window
 or older than its own start, and a signature by any key other than the one
 named by `keyid`.
-
-A minimal client in shell (`curl`, `ssh-keygen`, `openssl`):
-
-```sh
-api() { # usage: api METHOD PATH [JSON BODY]
-  local m=$1 p=$2 body=${3-} key=~/.ssh/credentials_api ts nonce fp digest sig
-  ts=$(date +%s); nonce=$(head -c 18 /dev/urandom | base64 | tr '+/' '-_')
-  fp=$(ssh-keygen -lf "$key.pub" | cut -d' ' -f2)
-  digest="sha-256=:$(printf '%s' "$body" | openssl dgst -sha256 -binary | base64):"
-  sig=$(printf 'credentials-sig-v1\n%s\n%s\n%s\n%s\n%s\n%s\n%s' "$m" "$p" localhost "$ts" "$nonce" "$fp" "$digest" |
-    ssh-keygen -Y sign -q -f "$key" -n credentials-api - | sed '1d;$d' | tr -d '\n')
-  curl -s -X "$m" -H "Authorization: Signature keyid=\"$fp\", ts=\"$ts\", nonce=\"$nonce\", sig=\"$sig\"" \
-    ${body:+-H 'Content-Type: application/json' --data-binary "$body"} "http://localhost:12345$p"
-}
-api GET /by-name/MyWebService/raw > config.json
-api POST /credentials '{"name":"api-token","format":"txt","credentials":"tok-123"}'
-```
 
 ## Changing the passphrase
 
@@ -250,11 +269,15 @@ make check        # gofmt, go vet, tests with the race detector
 Layout:
 
 ```
-cmd/credentials/   entry point: server, rekey command, passphrase input
+cmd/credentials/   entry point: server, client, rekey and admin-reset commands
+internal/apisig/   request signing protocol (shared by server and client)
+internal/client/   API client: signing with ssh-agent or a key file
 internal/config/   flags + TOML configuration
-internal/server/   HTTP API, admin interface, security middleware
-internal/store/    SQLite storage, validation, rekey
-internal/vault/    Argon2id + AES-256-GCM
+internal/server/   HTTP API, admin interface, sessions, security middleware
+internal/sshkey/   OpenSSH public keys and SSHSIG signatures
+internal/store/    SQLite storage, migrations, admin account, API keys
+internal/vault/    Argon2id + AES-256-GCM, password hashing
+contrib/           credentials-curl: signed requests with curl + ssh-keygen
 packaging/         .deb build script, systemd unit, maintainer scripts
 ```
 

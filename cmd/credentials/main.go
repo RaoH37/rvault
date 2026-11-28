@@ -7,6 +7,7 @@
 //	                                                         start the server
 //	credentials rekey [-config file] [-db path] [-stdin]    change the passphrase
 //	credentials admin-reset [-config file] [-db path]       reset the admin account
+//	credentials client [options] <command> [arguments]      call the API (see: credentials client -h)
 //	credentials -version                                     print the version
 package main
 
@@ -40,6 +41,8 @@ func run(ctx context.Context, args []string, stderr io.Writer) error {
 			return runRekey(ctx, args[1:], stderr)
 		case "admin-reset":
 			return runAdminReset(ctx, args[1:], stderr)
+		case "client":
+			return runClient(ctx, args[1:], os.Stdout, stderr)
 		}
 	}
 	return runServe(ctx, args, stderr)

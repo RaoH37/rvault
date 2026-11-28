@@ -30,7 +30,8 @@ func runServe(ctx context.Context, args []string, stderr io.Writer) error {
 		fmt.Fprint(fs.Output(), "Usage:\n"+
 			"  credentials [options]          start the server\n"+
 			"  credentials rekey [options]    change the database passphrase (see: credentials rekey -h)\n"+
-			"  credentials admin-reset [options]  reset the admin account (see: credentials admin-reset -h)\n\n"+
+			"  credentials admin-reset [options]  reset the admin account (see: credentials admin-reset -h)\n"+
+			"  credentials client <command>   call the API of a server (see: credentials client -h)\n\n"+
 			"Options:\n")
 		fs.PrintDefaults()
 	}
