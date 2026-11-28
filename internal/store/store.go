@@ -1,6 +1,8 @@
-// Package store persists credentials in a SQLite database. The credential
-// content is encrypted with AES-256-GCM using a key derived from a passphrase;
-// names, descriptions and formats are stored in clear text.
+// Package store persists credentials, the admin account and the API keys in
+// a SQLite database. Credential contents, the admin account and API key
+// records are encrypted with AES-256-GCM using a key derived from a
+// passphrase; credential names, descriptions and formats are stored in clear
+// text.
 package store
 
 import (
@@ -34,6 +36,9 @@ var (
 	ErrNotFound        = errors.New("credential not found")
 	ErrWrongPassphrase = errors.New("wrong passphrase")
 	ErrLocked          = errors.New("database is already in use by another process")
+	// ErrCorrupted reports data that fails its integrity check: tampering
+	// or corruption.
+	ErrCorrupted = errors.New("corrupted database")
 )
 
 // ValidationError reports invalid user input. Its message is safe to show to
@@ -68,10 +73,12 @@ type Store struct {
 	db     *sql.DB
 	lock   *os.File
 	cipher atomic.Pointer[vault.Cipher] // swapped by Rekey
+	kdf    vault.KDFParams              // for new admin password hashes
 }
 
 // The on-disk format (table layout, AAD strings, verifier) must stay
-// compatible with existing databases.
+// compatible with existing databases. Later tables are added by migrations
+// (see migrate.go).
 const schema = `
 CREATE TABLE IF NOT EXISTS meta (
 	key   TEXT PRIMARY KEY,
@@ -165,8 +172,11 @@ func Open(ctx context.Context, path string, passphrase []byte, opts ...Option) (
 	}
 	restrictPermissions(path)
 
-	s := &Store{db: db, lock: lock}
+	s := &Store{db: db, lock: lock, kdf: o.kdf}
 	if err := s.unlock(ctx, passphrase, o.kdf); err != nil {
+		return nil, err
+	}
+	if err := s.migrate(ctx); err != nil {
 		return nil, err
 	}
 	return s, nil
@@ -185,30 +195,61 @@ func (s *Store) unlock(ctx context.Context, passphrase []byte, newKDF vault.KDFP
 	if err != nil {
 		return err
 	}
-	salt, ok := meta[metaSalt]
-	if !ok {
+	if _, ok := meta[metaSalt]; !ok {
 		return s.initialize(ctx, passphrase, newKDF)
 	}
-	verifier, ok := meta[metaVerifier]
-	if !ok {
-		return errors.New("corrupted database: verifier missing")
-	}
-	kdf := legacyKDFParams
-	if raw, ok := meta[metaKDF]; ok {
-		if kdf, err = vault.ParseKDFParams(string(raw)); err != nil {
-			return fmt.Errorf("corrupted database: %w", err)
-		}
-	}
-	c, err := vault.NewCipher(vault.DeriveKey(passphrase, salt, kdf))
+	c, err := cipherFromMeta(meta, passphrase)
 	if err != nil {
 		return err
 	}
-	pt, err := c.Decrypt(verifier, []byte(verifierAAD))
-	if err != nil || string(pt) != verifierPlaintext {
-		return ErrWrongPassphrase
-	}
 	s.cipher.Store(c)
 	return nil
+}
+
+// VerifyPassphrase reports whether passphrase is the database passphrase: it
+// returns nil if it is, ErrWrongPassphrase if not. It costs one key
+// derivation.
+func (s *Store) VerifyPassphrase(ctx context.Context, passphrase []byte) error {
+	if len(passphrase) == 0 {
+		return ErrWrongPassphrase
+	}
+	meta, err := s.readMeta(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = cipherFromMeta(meta, passphrase)
+	return err
+}
+
+// cipherFromMeta derives the key from passphrase and the stored salt and KDF
+// parameters, and checks it against the verifier.
+func cipherFromMeta(meta map[string][]byte, passphrase []byte) (*vault.Cipher, error) {
+	salt, ok := meta[metaSalt]
+	if !ok {
+		return nil, fmt.Errorf("%w: salt missing", ErrCorrupted)
+	}
+	verifier, ok := meta[metaVerifier]
+	if !ok {
+		return nil, fmt.Errorf("%w: verifier missing", ErrCorrupted)
+	}
+	kdf := legacyKDFParams
+	if raw, ok := meta[metaKDF]; ok {
+		var err error
+		if kdf, err = vault.ParseKDFParams(string(raw)); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrCorrupted, err)
+		}
+	}
+	key := vault.DeriveKey(passphrase, salt, kdf)
+	defer clear(key)
+	c, err := vault.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	pt, err := c.Decrypt(verifier, []byte(verifierAAD))
+	if err != nil || string(pt) != verifierPlaintext {
+		return nil, ErrWrongPassphrase
+	}
+	return c, nil
 }
 
 func (s *Store) readMeta(ctx context.Context) (map[string][]byte, error) {
@@ -271,7 +312,7 @@ func (s *Store) initialize(ctx context.Context, passphrase []byte, kdf vault.KDF
 		return err
 	}
 	if n > 0 {
-		return errors.New("corrupted database: credentials present but key metadata missing")
+		return fmt.Errorf("%w: credentials present but key metadata missing", ErrCorrupted)
 	}
 	if err := writeKeyMeta(ctx, tx, salt, verifier, kdf); err != nil {
 		return err
@@ -441,6 +482,20 @@ func (s *Store) Rekey(ctx context.Context, newPassphrase []byte, opts ...Option)
 	if len(newPassphrase) == 0 {
 		return 0, errors.New("empty passphrase")
 	}
+	// The admin password must stay distinct from the passphrase.
+	rec, err := s.adminRecord(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if rec != nil {
+		same, err := vault.VerifyPassword(newPassphrase, rec.PasswordHash)
+		if err != nil {
+			return 0, fmt.Errorf("verify admin password: %w", err)
+		}
+		if same {
+			return 0, &ValidationError{"passphrase", "must differ from the admin password"}
+		}
+	}
 	nc, salt, verifier, err := newKeyMaterial(newPassphrase, o.kdf)
 	if err != nil {
 		return 0, err
@@ -452,12 +507,45 @@ func (s *Store) Rekey(ctx context.Context, newPassphrase []byte, opts ...Option)
 	}
 	defer tx.Rollback()
 
+	n, err := s.reencrypt(ctx, tx, nc, `SELECT id, credentials FROM credentials`,
+		`UPDATE credentials SET credentials = ? WHERE id = ?`, aadFor)
+	if err != nil {
+		return 0, err
+	}
+	// Admin account and API keys are sealed with the same key.
+	if _, err := s.reencrypt(ctx, tx, nc, `SELECT id, sealed FROM admin`,
+		`UPDATE admin SET sealed = ? WHERE id = ?`, func(int64) []byte { return []byte(adminAAD) }); err != nil {
+		return 0, err
+	}
+	if _, err := s.reencrypt(ctx, tx, nc, `SELECT id, sealed FROM api_keys`,
+		`UPDATE api_keys SET sealed = ? WHERE id = ?`, keyAAD); err != nil {
+		return 0, err
+	}
+	if err := writeKeyMeta(ctx, tx, salt, verifier, o.kdf); err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	s.cipher.Store(nc)
+	// Flush the WAL into the main file and truncate it so that no copy of the
+	// old ciphertexts is left behind (secure_delete zeroes freed pages).
+	if _, err := s.db.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
+		return n, fmt.Errorf("checkpoint after rekey: %w", err)
+	}
+	return n, nil
+}
+
+// reencrypt decrypts with the current key and re-encrypts with nc every
+// (id, blob) row returned by query, writing it back with update(blob, id).
+// It returns the number of rows.
+func (s *Store) reencrypt(ctx context.Context, tx *sql.Tx, nc *vault.Cipher, query, update string, aad func(int64) []byte) (int, error) {
 	type row struct {
 		id   int64
 		blob []byte
 	}
 	var rows []row
-	rs, err := tx.QueryContext(ctx, `SELECT id, credentials FROM credentials`)
+	rs, err := tx.QueryContext(ctx, query)
 	if err != nil {
 		return 0, err
 	}
@@ -475,31 +563,19 @@ func (s *Store) Rekey(ctx context.Context, newPassphrase []byte, opts ...Option)
 	if err := rs.Err(); err != nil {
 		return 0, err
 	}
-
 	for _, r := range rows {
-		pt, err := s.cipher.Load().Decrypt(r.blob, aadFor(r.id))
+		pt, err := s.cipher.Load().Decrypt(r.blob, aad(r.id))
 		if err != nil {
-			return 0, fmt.Errorf("decrypt credential %d: %w", r.id, err)
+			return 0, fmt.Errorf("decrypt %s: %w", aad(r.id), err)
 		}
-		blob, err := nc.Encrypt(pt, aadFor(r.id))
+		blob, err := nc.Encrypt(pt, aad(r.id))
+		clear(pt)
 		if err != nil {
 			return 0, err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE credentials SET credentials = ? WHERE id = ?`, blob, r.id); err != nil {
+		if _, err := tx.ExecContext(ctx, update, blob, r.id); err != nil {
 			return 0, err
 		}
-	}
-	if err := writeKeyMeta(ctx, tx, salt, verifier, o.kdf); err != nil {
-		return 0, err
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, err
-	}
-	s.cipher.Store(nc)
-	// Flush the WAL into the main file and truncate it so that no copy of the
-	// old ciphertexts is left behind (secure_delete zeroes freed pages).
-	if _, err := s.db.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
-		return len(rows), fmt.Errorf("checkpoint after rekey: %w", err)
 	}
 	return len(rows), nil
 }
