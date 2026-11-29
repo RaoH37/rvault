@@ -145,6 +145,79 @@ func TestKeysExpiry(t *testing.T) {
 	}
 }
 
+func TestKeysSetExpiry(t *testing.T) {
+	h, st, cookie := newAdminHandler(t)
+	ctx := context.Background()
+	line, fp := testKeyLine(t, "")
+	k, err := st.KeyAdd(ctx, "ci", line, store.PermRead, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := "/admin/keys/" + strconv.FormatInt(k.ID, 10) + "/expiry"
+	set := func(target, value string) *httptest.ResponseRecorder {
+		return postForm(t, h, target, url.Values{"expires_at": {value}}, cookie...)
+	}
+
+	// The list offers the form for active keys.
+	if body := do(t, h, "GET", "/admin/keys", "", cookie...).Body.String(); !strings.Contains(body, `action="`+target+`"`) {
+		t.Fatalf("no expiry form: %s", body)
+	}
+
+	expires := time.Now().Add(72 * time.Hour).Truncate(time.Minute)
+	field := expires.Format("2006-01-02T15:04")
+	if rec := set(target, field); rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/admin/keys?ok=key-expiry" {
+		t.Fatalf("set: %d %s", rec.Code, rec.Body)
+	}
+	if got, err := st.KeyByFingerprint(ctx, fp); err != nil || !got.ExpiresAt.Equal(expires) {
+		t.Fatalf("stored expiry: %v %+v", err, got)
+	}
+	// The form is pre-filled with the current expiry.
+	body := do(t, h, "GET", "/admin/keys?ok=key-expiry", "", cookie...).Body.String()
+	if !strings.Contains(body, `value="`+field+`"`) || !strings.Contains(body, "API key expiry updated") {
+		t.Fatalf("list after set: %s", body)
+	}
+
+	for name, c := range map[string]struct{ value, want string }{
+		"past":    {time.Now().Add(-time.Hour).Format("2006-01-02T15:04"), "must be in the future"},
+		"garbage": {"soon", "must be a date and time"},
+	} {
+		if rec := set(target, c.value); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "ci: ") ||
+			!strings.Contains(rec.Body.String(), c.want) {
+			t.Fatalf("%s: %d %s", name, rec.Code, rec.Body)
+		}
+	}
+	if got, _ := st.KeyByFingerprint(ctx, fp); !got.ExpiresAt.Equal(expires) {
+		t.Fatalf("expiry changed by an invalid value: %+v", got)
+	}
+
+	// An empty value removes the expiry.
+	if rec := set(target, ""); rec.Code != http.StatusSeeOther {
+		t.Fatalf("remove: %d %s", rec.Code, rec.Body)
+	}
+	if got, err := st.KeyByFingerprint(ctx, fp); err != nil || !got.ExpiresAt.IsZero() {
+		t.Fatalf("after remove: %v %+v", err, got)
+	}
+
+	// Revoked and unknown keys.
+	if err := st.KeyRevoke(ctx, k.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{target, "/admin/keys/999/expiry", "/admin/keys/abc/expiry"} {
+		if rec := set(bad, field); rec.Code != http.StatusNotFound {
+			t.Fatalf("%s: %d", bad, rec.Code)
+		}
+	}
+	if body := do(t, h, "GET", "/admin/keys", "", cookie...).Body.String(); strings.Contains(body, `action="`+target+`"`) {
+		t.Fatal("expiry form shown for a revoked key")
+	}
+
+	// A session is required.
+	if rec := postForm(t, h, "/admin/keys/1/expiry", url.Values{"expires_at": {""}}); rec.Code != http.StatusSeeOther ||
+		rec.Header().Get("Location") != "/admin/login" {
+		t.Fatalf("without session: %d %s", rec.Code, rec.Header().Get("Location"))
+	}
+}
+
 func TestKeysRequireSession(t *testing.T) {
 	h, st := newTestHandlers(t, Options{})
 	line, fp := testKeyLine(t, "")

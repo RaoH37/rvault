@@ -84,9 +84,9 @@ password; saving signs out every other session.
 - The **API keys** page registers the OpenSSH public keys (`ssh-ed25519`
   or `sk-ssh-ed25519@openssh.com`) allowed to use the API, each with a
   `read` or `read-write` permission and an optional expiry date and time
-  (server time zone), and revokes them. From its expiry on, a key's requests
-  get `401`; the key stays listed as *expired* until it is revoked, which is
-  also how to register the same key again with a new expiry.
+  (server time zone), changes or removes the expiry of a key (even an
+  expired one), and revokes keys. From its expiry on, a key's requests get
+  `401`; it is listed as *expired*.
 - Sessions are kept in memory (a restart signs everybody out) and expire
   after 30 minutes of inactivity, or 12 hours after sign-in.
 - After 5 failed sign-ins, a client must wait 1 s, then 2 s, 4 s... up to

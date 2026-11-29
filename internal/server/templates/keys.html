@@ -13,10 +13,17 @@
       <td class="mono fp">{{.Fingerprint}}{{if .Type}}<br><span class="muted">{{.Type}}</span>{{end}}</td>
       <td class="hide-sm muted">{{date .CreatedAt}}</td>
       <td class="hide-sm muted">{{date .LastUsedAt}}</td>
-      <td class="muted">{{date .ExpiresAt}}</td>
+      <td class="muted">{{date .ExpiresAt}}
+        {{if not (or .Revoked .Corrupted)}}<details class="inline"><summary>Change</summary>
+          <form method="post" action="/admin/keys/{{.ID}}/expiry" class="inline-form">
+            <input type="datetime-local" name="expires_at" value="{{datetimeLocal .ExpiresAt}}" aria-label="New expiry of {{.Name}}" title="Server time. Leave empty for a key that never expires.">
+            <button class="btn sm" type="submit">Save</button>
+          </form>
+          <span class="muted" style="font-size:12px">Empty: never expires.</span>
+        </details>{{end}}</td>
       <td>{{if .Corrupted}}<span class="tag err" title="The record does not match its encrypted copy: the database may have been tampered with.">integrity check failed</span>
           {{else if .Revoked}}<span class="tag">revoked {{date .RevokedAt}}</span>
-          {{else if .Expired}}<span class="tag err" title="Requests signed by this key are refused. Revoke it to register the key again with a new expiry.">expired</span>
+          {{else if .Expired}}<span class="tag err" title="Requests signed by this key are refused until its expiry is changed.">expired</span>
           {{else}}<span class="tag ok">active</span>{{end}}</td>
       <td>{{if not .Revoked}}<form method="post" action="/admin/keys/{{.ID}}/revoke" style="margin:0">
         <button class="btn danger" type="submit">Revoke</button></form>{{end}}</td>

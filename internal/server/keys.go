@@ -18,9 +18,20 @@ type keyForm struct {
 	ExpiresAt  string // as typed: "2006-01-02T15:04", "2006-01-02" or ""
 }
 
-// expiryLayouts are the accepted forms of the expiry field: the value of a
+// datetimeLocalLayout is the value format of a datetime-local input.
+const datetimeLocalLayout = "2006-01-02T15:04"
+
+// expiryLayouts are the accepted forms of the expiry fields: the value of a
 // datetime-local input, or a date alone (midnight), in the server time zone.
-var expiryLayouts = []string{"2006-01-02T15:04", "2006-01-02T15:04:05", "2006-01-02"}
+var expiryLayouts = []string{datetimeLocalLayout, "2006-01-02T15:04:05", "2006-01-02"}
+
+// expiryString formats an expiry for the audit log.
+func expiryString(t time.Time) string {
+	if t.IsZero() {
+		return "never"
+	}
+	return t.Format(time.RFC3339)
+}
 
 // parseExpiry parses the optional expiry of the "add key" form; an empty
 // value means the key never expires.
@@ -81,13 +92,9 @@ func (s *Server) keysAdd(w http.ResponseWriter, r *http.Request) {
 		s.adminError(w, r, err)
 		return
 	}
-	expires := "never"
-	if !k.ExpiresAt.IsZero() {
-		expires = k.ExpiresAt.Format(time.RFC3339)
-	}
 	sess, _, _ := currentSession(r)
 	s.audit(r, "api_key_added", "by", sess.login, "key_id", k.ID, "key_name", k.Name,
-		"fingerprint", k.Fingerprint, "permission", string(k.Permission), "expires_at", expires)
+		"fingerprint", k.Fingerprint, "permission", string(k.Permission), "expires_at", expiryString(k.ExpiresAt))
 	http.Redirect(w, r, "/admin/keys?ok=key-added", http.StatusSeeOther)
 }
 
@@ -97,6 +104,59 @@ func (s *Server) addKey(r *http.Request, form keyForm) (*store.APIKey, error) {
 		return nil, err
 	}
 	return s.store.KeyAdd(r.Context(), form.Name, form.PublicKey, form.Permission, expires)
+}
+
+func (s *Server) keysSetExpiry(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		http.NotFound(w, r)
+		return
+	}
+	if err := parseSmallForm(w, r); err != nil {
+		s.adminError(w, r, err)
+		return
+	}
+	// Look the key up first, for the audit log.
+	keys, err := s.store.KeyList(r.Context())
+	if err != nil {
+		s.adminError(w, r, err)
+		return
+	}
+	var old *store.APIKey
+	for i := range keys {
+		if keys[i].ID == id {
+			old = &keys[i]
+		}
+	}
+	if old == nil || old.Revoked() {
+		http.NotFound(w, r)
+		return
+	}
+	k, err := s.setExpiry(r, id, r.PostFormValue("expires_at"))
+	if err != nil {
+		var ve *store.ValidationError
+		switch {
+		case errors.As(err, &ve):
+			s.keysPage(w, r, http.StatusBadRequest, keyForm{}, old.Name+": "+ve.Error())
+		case errors.Is(err, store.ErrKeyNotFound):
+			http.NotFound(w, r)
+		default:
+			s.adminError(w, r, err)
+		}
+		return
+	}
+	sess, _, _ := currentSession(r)
+	s.audit(r, "api_key_expiry_changed", "by", sess.login, "key_id", k.ID, "key_name", k.Name,
+		"fingerprint", k.Fingerprint, "old_expires_at", expiryString(old.ExpiresAt), "expires_at", expiryString(k.ExpiresAt))
+	http.Redirect(w, r, "/admin/keys?ok=key-expiry", http.StatusSeeOther)
+}
+
+func (s *Server) setExpiry(r *http.Request, id int64, value string) (*store.APIKey, error) {
+	expires, err := parseExpiry(value)
+	if err != nil {
+		return nil, err
+	}
+	return s.store.KeySetExpiry(r.Context(), id, expires)
 }
 
 func (s *Server) keysRevoke(w http.ResponseWriter, r *http.Request) {

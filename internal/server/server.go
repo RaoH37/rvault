@@ -33,6 +33,14 @@ var templates = template.Must(template.New("").Funcs(template.FuncMap{
 		}
 		return t.Local().Format("2006-01-02 15:04")
 	},
+	// datetimeLocal formats a timestamp as the value of a datetime-local
+	// input; zero gives an empty value.
+	"datetimeLocal": func(t time.Time) string {
+		if t.IsZero() {
+			return ""
+		}
+		return t.Local().Format(datetimeLocalLayout)
+	},
 }).ParseFS(templateFS, "templates/*.html"))
 
 // maxBodySize bounds request bodies: the largest credential plus room for
@@ -136,6 +144,7 @@ func (s *Server) adminRoutes() http.Handler {
 	private.HandleFunc("GET /admin/keys", s.keysList)
 	private.HandleFunc("POST /admin/keys", s.keysAdd)
 	private.HandleFunc("POST /admin/keys/{id}/revoke", s.keysRevoke)
+	private.HandleFunc("POST /admin/keys/{id}/expiry", s.keysSetExpiry)
 	private.HandleFunc("GET /admin/{id}", s.adminEdit)
 	private.HandleFunc("POST /admin/{id}", s.adminUpdate)
 	private.HandleFunc("POST /admin/{id}/delete", s.adminDelete)
@@ -499,6 +508,7 @@ var flashMessages = map[string]string{
 
 	"key-added":   "API key added.",
 	"key-revoked": "API key revoked.",
+	"key-expiry":  "API key expiry updated.",
 }
 
 // render executes the template into a buffer first, so that a template error

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}} · rvault</title>
 <style>
-  :root { --bg:#f6f7f9; --card:#fff; --fg:#1d2330; --muted:#6b7280; --border:#dde1e7; --accent:#2563eb; --danger:#dc2626; --ok:#15803d; }
+  :root { color-scheme:light dark; --bg:#f6f7f9; --card:#fff; --fg:#1d2330; --muted:#6b7280; --border:#dde1e7; --accent:#2563eb; --danger:#dc2626; --ok:#15803d; }
   @media (prefers-color-scheme: dark) { :root { --bg:#111418; --card:#1a1f26; --fg:#e5e7eb; --muted:#9ca3af; --border:#2d343e; --accent:#60a5fa; --danger:#f87171; --ok:#4ade80; } }
   * { box-sizing:border-box; }
   body { margin:0; font:15px/1.5 system-ui,sans-serif; background:var(--bg); color:var(--fg); }
@@ -24,7 +24,8 @@
   .btn.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
   .btn.danger { color:var(--danger); border-color:var(--danger); }
   label { display:block; font-weight:500; margin:14px 0 4px; }
-  input[type=text], select, textarea { width:100%; padding:8px 10px; border:1px solid var(--border); border-radius:6px; background:var(--bg); color:var(--fg); font:inherit; }
+  input[type=text], input[type=password], input[type=datetime-local], select, textarea { width:100%; padding:8px 10px; border:1px solid var(--border); border-radius:6px; background:var(--bg); color:var(--fg); font:inherit; }
+  input:focus, select:focus, textarea:focus { outline:2px solid var(--accent); outline-offset:-1px; border-color:var(--accent); }
   textarea { min-height:260px; resize:vertical; }
   .row { display:flex; gap:12px; } .row > * { flex:1; }
   .actions { display:flex; gap:8px; justify-content:space-between; margin-top:18px; }
@@ -33,10 +34,13 @@
   .alert.ok { color:var(--ok); border-color:var(--ok); }
   .tag { font-size:12px; padding:1px 7px; border:1px solid var(--border); border-radius:10px; color:var(--muted); }
   .nav { display:flex; gap:8px; align-items:center; } .nav form { margin:0; }
-  input[type=password] { width:100%; padding:8px 10px; border:1px solid var(--border); border-radius:6px; background:var(--bg); color:var(--fg); font:inherit; }
   .narrow { max-width:420px; margin:0 auto; }
   .tag.ok { color:var(--ok); border-color:var(--ok); } .tag.err { color:var(--danger); border-color:var(--danger); }
   .fp { word-break:break-all; } tr.revoked td { opacity:.6; }
+  .btn.sm { padding:5px 10px; font-size:13px; }
+  details.inline summary { cursor:pointer; color:var(--accent); font-size:13px; margin-top:2px; }
+  .inline-form { display:flex; gap:6px; align-items:center; margin:6px 0 2px; }
+  .inline-form input { width:auto; min-width:0; padding:5px 8px; font-size:13px; }
   @media (max-width:600px) { .row { flex-direction:column; gap:0; } .hide-sm { display:none; } }
 </style>
 </head>

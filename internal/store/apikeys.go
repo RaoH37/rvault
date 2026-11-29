@@ -268,6 +268,55 @@ func (s *Store) KeyRevoke(ctx context.Context, id int64) error {
 	return nil
 }
 
+// KeySetExpiry changes the expiry of the non-revoked key with the given id,
+// expired or not: a zero expiresAt removes it, otherwise it must be in the
+// future (truncated to the second). It returns the updated key.
+func (s *Store) KeySetExpiry(ctx context.Context, id int64, expiresAt time.Time) (*APIKey, error) {
+	expires := int64(0)
+	if !expiresAt.IsZero() {
+		expiresAt = expiresAt.Truncate(time.Second)
+		if !expiresAt.After(time.Now()) {
+			return nil, &ValidationError{"expires_at", "must be in the future"}
+		}
+		expires = expiresAt.Unix()
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+
+	row := tx.QueryRowContext(ctx,
+		`SELECT id, name, fingerprint, sealed, created_at, last_used_at, revoked_at FROM api_keys
+		 WHERE id = ? AND revoked_at IS NULL`, id)
+	r, err := scanKeyRow(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrKeyNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("set API key expiry: %w", err)
+	}
+	// The row is checked against its sealed record: a corrupted key must
+	// not be re-sealed, which would make it look valid.
+	rec, err := s.openKeyRecord(r)
+	if err != nil {
+		return nil, err
+	}
+	rec.ExpiresAt = expires
+	sealed, err := s.seal(rec, keyAAD(id))
+	if err != nil {
+		return nil, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE api_keys SET sealed = ? WHERE id = ?`, sealed, id); err != nil {
+		return nil, fmt.Errorf("set API key expiry: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("set API key expiry: %w", err)
+	}
+	return rec.apiKey(id, rec.keyType(), r.lastUsed()), nil
+}
+
 // KeyTouch records that the key was used at t. It is informational only:
 // last_used_at is not covered by the integrity check.
 func (s *Store) KeyTouch(ctx context.Context, id int64, t time.Time) error {
@@ -295,9 +344,19 @@ func scanKeyRow(sc interface{ Scan(...any) error }) (keyRow, error) {
 // openKeyRow decrypts the sealed record and checks that the clear-text
 // columns agree with it.
 func (s *Store) openKeyRow(r keyRow) (*APIKey, error) {
+	rec, err := s.openKeyRecord(r)
+	if err != nil {
+		return nil, err
+	}
+	return rec.apiKey(r.id, rec.keyType(), r.lastUsed()), nil
+}
+
+// openKeyRecord returns the sealed record of r, after checking that the
+// clear-text columns agree with it.
+func (s *Store) openKeyRecord(r keyRow) (keyRecord, error) {
 	var rec keyRecord
 	if err := s.unseal(r.sealed, keyAAD(r.id), &rec); err != nil {
-		return nil, fmt.Errorf("%w: API key %d: %w", ErrCorrupted, r.id, err)
+		return keyRecord{}, fmt.Errorf("%w: API key %d: %w", ErrCorrupted, r.id, err)
 	}
 	revokedCol := int64(0)
 	if r.revokedAt.Valid {
@@ -307,14 +366,23 @@ func (s *Store) openKeyRow(r keyRow) (*APIKey, error) {
 	tombstone := rec.RevokedAt != 0 && rec.PublicKey == "" && rec.Permission == ""
 	if rec.Name != r.name || rec.Fingerprint != r.fingerprint || rec.RevokedAt != revokedCol ||
 		rec.CreatedAt != r.createdAt || !(rec.Permission.Valid() || tombstone) {
-		return nil, fmt.Errorf("%w: API key %d does not match its sealed record", ErrCorrupted, r.id)
+		return keyRecord{}, fmt.Errorf("%w: API key %d does not match its sealed record", ErrCorrupted, r.id)
 	}
-	keyType, _, _ := strings.Cut(rec.PublicKey, " ")
-	var lastUsed time.Time
-	if r.lastUsedAt.Valid {
-		lastUsed = time.Unix(r.lastUsedAt.Int64, 0)
+	return rec, nil
+}
+
+// keyType returns the key type, e.g. "ssh-ed25519".
+func (rec keyRecord) keyType() string {
+	t, _, _ := strings.Cut(rec.PublicKey, " ")
+	return t
+}
+
+// lastUsed returns the last use of the key, zero if never used.
+func (r keyRow) lastUsed() time.Time {
+	if !r.lastUsedAt.Valid {
+		return time.Time{}
 	}
-	return rec.apiKey(r.id, keyType, lastUsed), nil
+	return time.Unix(r.lastUsedAt.Int64, 0)
 }
 
 func (r keyRow) corrupted() *APIKey {

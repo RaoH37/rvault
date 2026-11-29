@@ -315,4 +315,16 @@ func TestAPIRefusesExpiredKey(t *testing.T) {
 	if code := get(); code != http.StatusUnauthorized {
 		t.Fatalf("at expiry: %d", code)
 	}
+
+	// Extending the expiry makes the key usable again.
+	k, err := st.KeyByFingerprint(context.Background(), ssh.FingerprintSHA256(signer.PublicKey()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.KeySetExpiry(context.Background(), k.ID, h.clock.now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if code := get(); code != http.StatusOK {
+		t.Fatalf("after extending the expiry: %d", code)
+	}
 }

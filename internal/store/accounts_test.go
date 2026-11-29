@@ -258,6 +258,31 @@ func TestAPIKeyExpiry(t *testing.T) {
 		t.Fatalf("key without expiry: %v %+v", err, got)
 	}
 
+	// The expiry can be changed, then removed.
+	later := time.Now().Add(48 * time.Hour).Truncate(time.Second)
+	if got, err := s.KeySetExpiry(ctx, k.ID, later); err != nil || !got.ExpiresAt.Equal(later) || got.Name != "temp" || got.Permission != PermRead {
+		t.Fatalf("set expiry: %v %+v", err, got)
+	}
+	if got, err := s.KeyByFingerprint(ctx, fp); err != nil || !got.ExpiresAt.Equal(later) {
+		t.Fatalf("after set expiry: %v %+v", err, got)
+	}
+	if _, err := s.KeySetExpiry(ctx, k.ID, time.Now().Add(-time.Second)); !errors.As(err, &ve) {
+		t.Fatalf("set expiry in the past: %v", err)
+	}
+	if _, err := s.KeySetExpiry(ctx, 999, later); !errors.Is(err, ErrKeyNotFound) {
+		t.Fatalf("set expiry of unknown key: %v", err)
+	}
+	if got, err := s.KeySetExpiry(ctx, k.ID, time.Time{}); err != nil || !got.ExpiresAt.IsZero() {
+		t.Fatalf("remove expiry: %v %+v", err, got)
+	}
+	if got, err := s.KeyByFingerprint(ctx, fp); err != nil || !got.ExpiresAt.IsZero() {
+		t.Fatalf("after remove expiry: %v %+v", err, got)
+	}
+	if _, err := s.KeySetExpiry(ctx, k.ID, later); err != nil {
+		t.Fatal(err)
+	}
+	want = later
+
 	// An expired key is still registered (it must be revoked to be added
 	// again), and revoking keeps its expiry.
 	if err := s.KeyRevoke(ctx, k.ID); err != nil {
@@ -271,6 +296,9 @@ func TestAPIKeyExpiry(t *testing.T) {
 		if l.ID == k.ID && (!l.Revoked() || !l.ExpiresAt.Equal(want)) {
 			t.Fatalf("revoked key: %+v", l)
 		}
+	}
+	if _, err := s.KeySetExpiry(ctx, k.ID, later); !errors.Is(err, ErrKeyNotFound) {
+		t.Fatalf("set expiry of a revoked key: %v", err)
 	}
 }
 
