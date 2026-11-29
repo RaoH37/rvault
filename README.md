@@ -201,7 +201,14 @@ if errors.Is(err, client.ErrNotFound) {
 
 Importing it does not pull the server nor SQLite into the program.
 
-### Protocol and other languages
+### Other languages
+
+| Language | Directory | |
+|---|---|---|
+| Go | [`client/`](client) | see above |
+| Ruby (3.3+) | [`clients/ruby/`](clients/ruby) | gem `rvault`, no dependency |
+
+### Protocol
 
 [`spec/PROTOCOL.md`](spec/PROTOCOL.md) describes the API and how requests
 are signed (SSHSIG, namespace `rvault-api`), for client libraries in other
@@ -410,6 +417,7 @@ internal/server/   HTTP API, admin interface, sessions, security middleware
 internal/sshkey/   OpenSSH public keys and SSHSIG signatures
 internal/store/    SQLite storage, migrations, admin account, API keys
 internal/vault/    Argon2id + AES-256-GCM, password hashing
+clients/ruby/      Ruby client library (gem rvault)
 contrib/           rvault-curl: signed requests with curl + ssh-keygen
 packaging/         .deb build script, systemd unit, maintainer scripts
 spec/              API protocol and test vectors for client libraries
