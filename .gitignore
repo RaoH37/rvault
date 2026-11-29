@@ -1,5 +1,6 @@
-# binary
+# binaries
 /credentials
+/credentials-client
 
 # databases (contain encrypted credentials)
 *.db

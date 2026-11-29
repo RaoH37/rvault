@@ -13,6 +13,11 @@ import (
 // DefaultURL is used when no server URL is configured.
 const DefaultURL = "http://localhost:12345"
 
+// MaxContentSize is the largest secret the server accepts, in bytes. It
+// mirrors store.MaxContentSize (checked by a test) without importing the
+// server packages into the client.
+const MaxContentSize = 1 << 20
+
 // Config is the client configuration. Precedence: flags > environment
 // (CREDENTIALS_URL, CREDENTIALS_KEY, CREDENTIALS_CA) > file > defaults.
 type Config struct {

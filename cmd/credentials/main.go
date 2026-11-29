@@ -7,7 +7,7 @@
 //	                                                         start the server
 //	credentials rekey [-config file] [-db path] [-stdin]    change the passphrase
 //	credentials admin-reset [-config file] [-db path]       reset the admin account
-//	credentials client [options] <command> [arguments]      call the API (see: credentials client -h)
+//	credentials client [options] <command> [arguments]      call the API, same as credentials-client
 //	credentials -version                                     print the version
 package main
 
@@ -19,6 +19,8 @@ import (
 	"io"
 	"os"
 	"runtime/debug"
+
+	"github.com/RaoH37/credentials/internal/clientcli"
 )
 
 // version is set at build time: -ldflags "-X main.version=1.2.3".
@@ -42,7 +44,8 @@ func run(ctx context.Context, args []string, stderr io.Writer) error {
 		case "admin-reset":
 			return runAdminReset(ctx, args[1:], stderr)
 		case "client":
-			return runClient(ctx, args[1:], os.Stdout, stderr)
+			// Kept for compatibility: the client is also the credentials-client binary.
+			return clientcli.Run(ctx, "credentials client", "", args[1:], os.Stdout, stderr)
 		}
 	}
 	return runServe(ctx, args, stderr)

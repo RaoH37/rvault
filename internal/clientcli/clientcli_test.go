@@ -1,4 +1,4 @@
-package main
+package clientcli
 
 import (
 	"bytes"
@@ -16,10 +16,25 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/RaoH37/credentials/internal/client"
 	"github.com/RaoH37/credentials/internal/server"
 	"github.com/RaoH37/credentials/internal/store"
 	"github.com/RaoH37/credentials/internal/vault"
 )
+
+// The client must not import the store (and SQLite) just for this limit.
+func TestMaxContentSize(t *testing.T) {
+	if client.MaxContentSize != store.MaxContentSize {
+		t.Fatalf("client.MaxContentSize = %d, store.MaxContentSize = %d", client.MaxContentSize, store.MaxContentSize)
+	}
+}
+
+func TestVersion(t *testing.T) {
+	var out bytes.Buffer
+	if err := Run(context.Background(), "credentials-client", "1.2.3", []string{"-version"}, &out, io.Discard); err != nil || out.String() != "1.2.3\n" {
+		t.Fatalf("-version: %q %v", out.String(), err)
+	}
+}
 
 func TestClientCommand(t *testing.T) {
 	ctx := context.Background()
@@ -67,7 +82,7 @@ func TestClientCommand(t *testing.T) {
 
 	run := func(args ...string) (string, string, error) {
 		var out, errOut bytes.Buffer
-		err := runClient(ctx, append([]string{"-url", srv.URL, "-key", keyPath}, args...), &out, &errOut)
+		err := Run(ctx, "credentials-client", "", append([]string{"-url", srv.URL, "-key", keyPath}, args...), &out, &errOut)
 		return out.String(), errOut.String(), err
 	}
 

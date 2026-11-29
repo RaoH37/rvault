@@ -4,10 +4,13 @@ Section: utils
 Priority: optional
 Architecture: @ARCH@
 Maintainer: @MAINTAINER@
-Depends: systemd (>= 250), debconf (>= 0.5) | debconf-2.0
+Depends: credentials-client (= @VERSION@), systemd (>= 250), debconf (>= 0.5) | debconf-2.0
 Description: credentials vault with an SSH-signed API
  HTTP server (JSON API + admin interface) storing encrypted credentials
  (AES-256-GCM, key derived with Argon2id) in a SQLite database. API requests
  are signed with SSH keys (Ed25519, ssh-agent and FIDO keys supported); the
  admin interface requires a sign-in. The systemd service starts at boot; its
  passphrase is encrypted with systemd-creds (TPM2 + host key).
+ .
+ The command line client is in the credentials-client package, which can
+ also be installed alone on machines without the server.

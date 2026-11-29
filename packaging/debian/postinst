@@ -56,8 +56,8 @@ configure)
 		credentials:    requires a sign-in: login "admin" + database passphrase the first
 		credentials:    time, then choose an admin password;
 		credentials:  - every API request must be signed by an SSH key registered on the
-		credentials:    admin "API keys" page: use "credentials client" or
-		credentials:    /usr/share/doc/credentials/examples/credentials-curl.
+		credentials:    admin "API keys" page: use "credentials-client" or
+		credentials:    /usr/share/doc/credentials-client/examples/credentials-curl.
 		credentials: See /usr/share/doc/credentials/README.md.
 		EOF
 	fi

@@ -1,0 +1,11 @@
+Package: credentials-client
+Version: @VERSION@
+Section: utils
+Priority: optional
+Architecture: @ARCH@
+Maintainer: @MAINTAINER@
+Description: command line client of the credentials vault
+ Lists, reads, creates, updates and deletes the credentials stored on a
+ credentials server, signing each API request with an SSH key (ssh-agent,
+ Ed25519 and FIDO keys supported). The server URL is given with -url or
+ CREDENTIALS_URL. Installs neither the server nor a service.

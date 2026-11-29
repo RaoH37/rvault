@@ -3,7 +3,7 @@
 A credentials vault: an HTTP JSON API and an admin interface backed by an
 encrypted SQLite database.
 
-- Single static Go binary, pure-Go SQLite (`modernc.org/sqlite`): **no CGO, no
+- Static Go binaries, pure-Go SQLite (`modernc.org/sqlite`): **no CGO, no
   system dependency**.
 - The secret content of each credential is encrypted with **AES-256-GCM**; the
   key is derived from a passphrase with **Argon2id**.
@@ -11,9 +11,11 @@ encrypted SQLite database.
   keys supported); the admin interface requires a sign-in.
 - Loopback only by default; can be exposed over HTTPS or behind a reverse
   proxy.
+- Two Debian packages: `credentials` (server) and `credentials-client`
+  (command line client, can be installed alone on any machine).
 
 ```console
-$ credentials client get 1
+$ credentials-client get 1
 {
   "id": 1,
   "name": "MyWebService",
@@ -28,7 +30,7 @@ $ credentials client get 1
 ## Quick start
 
 ```sh
-make build
+make build                    # builds ./credentials (server) and ./credentials-client
 ./credentials                 # prompts for the passphrase (confirmed on first run)
 ```
 
@@ -119,17 +121,30 @@ content ≤ 1 MiB.
 ```sh
 ssh-keygen -t ed25519 -f ~/.ssh/credentials_api   # then add the .pub on the admin "API keys" page
 
-credentials client list
-credentials client raw MyWebService > config.json
-credentials client get 3
-credentials client create -name api-token -format txt -file token.txt   # or from stdin
-credentials client update api-token -description "CI token"             # only the given fields
-credentials client delete api-token
+credentials-client list
+credentials-client raw MyWebService > config.json
+credentials-client get 3
+credentials-client create -name api-token -format txt -file token.txt   # or from stdin
+credentials-client update api-token -description "CI token"             # only the given fields
+credentials-client delete api-token
 ```
 
-An all-digit reference is an id, anything else a name. Configuration, in
-`~/.config/credentials/client.toml` (or `CREDENTIALS_URL`, `CREDENTIALS_KEY`,
-`CREDENTIALS_CA`, or `-url`, `-key`, `-ca`):
+`credentials-client` is the client alone (no server, no SQLite), packaged as
+`credentials-client`; on the server, `credentials client ...` is the same
+command. An all-digit reference is an id, anything else a name.
+
+The server URL defaults to `http://localhost:12345`; on another machine, give
+it on the command line or in the environment:
+
+```sh
+credentials-client -url https://vault.example list
+CREDENTIALS_URL=https://vault.example credentials-client list
+```
+
+Each setting is taken from, in order: the option (`-url`, `-key`, `-ca`), the
+environment (`CREDENTIALS_URL`, `CREDENTIALS_KEY`, `CREDENTIALS_CA`), the
+configuration file `~/.config/credentials/client.toml` (or `-config`), then the
+default:
 
 ```toml
 url = "https://vault.example"     # default http://localhost:12345
@@ -193,8 +208,21 @@ file (`secure_delete`, WAL truncated).
 ## Debian package and systemd service
 
 ```sh
-make deb                  # version from the latest git tag; runs the tests, then builds dist/credentials_<version>_<arch>.deb
-make install              # builds, then installs it with apt
+make deb                  # version from the latest git tag; runs the tests, then builds
+                          # dist/credentials_<version>_<arch>.deb         (server)
+                          # dist/credentials-client_<version>_<arch>.deb  (client)
+make install              # builds, then installs both with apt
+make install-client       # builds, then installs the client only
+```
+
+The `credentials` package (server) depends on `credentials-client`, so the
+administrators of the server always have the command line client.
+`credentials-client` depends on nothing and installs no service: install it
+alone on the machines that only read credentials, then point it at the server
+with `-url` or `CREDENTIALS_URL` (see [Client](#client)):
+
+```sh
+sudo apt install ./credentials-client_<version>_<arch>.deb
 ```
 
 - **Install**: creates the `credentials` system user and `/var/lib/credentials`
@@ -204,10 +232,12 @@ make install              # builds, then installs it with apt
   restarts with the new binary, the configuration and passphrase are kept.
 - **Configuration**: `/etc/credentials/config.toml` (see above; owned by
   `root:credentials`, mode 0640), then `sudo systemctl restart credentials`.
-- **Commands**: `credentials-passphrase` (see below), `credentials-admin-reset`;
-  the shell client is in `/usr/share/doc/credentials/examples/credentials-curl`.
+- **Commands**: `credentials-passphrase` (see below), `credentials-admin-reset`,
+  `credentials-client`; the shell client is in
+  `/usr/share/doc/credentials-client/examples/credentials-curl`.
 - **Logs**: `journalctl -u credentials -f`
-- **Removal**: `sudo apt remove credentials`; `apt purge` also deletes the
+- **Removal**: `sudo apt remove credentials` (the server; `credentials-client`
+  stays until removed too); `apt purge` also deletes the
   configuration and the encrypted passphrase. The database in
   `/var/lib/credentials` is **never** deleted automatically.
 
@@ -239,7 +269,7 @@ updated:
    `admin` and the database passphrase, then choose an admin password.
 2. Create a key (`ssh-keygen -t ed25519 -f ~/.ssh/credentials_api`) and add
    its `.pub` on the **API keys** page.
-3. Replace `curl localhost:12345/...` with `credentials client ...` (or
+3. Replace `curl localhost:12345/...` with `credentials-client ...` (or
    `credentials-curl`): unsigned requests now get `401`.
 
 The database is upgraded in place on first start (new tables only). Older
@@ -339,9 +369,12 @@ make check        # gofmt, go vet, tests with the race detector
 Layout:
 
 ```
-cmd/credentials/   entry point: server, client, rekey and admin-reset commands
+cmd/credentials/   server binary: server, client, rekey and admin-reset commands
+cmd/credentials-client/
+                   client binary (client only, no server packages)
 internal/apisig/   request signing protocol (shared by server and client)
 internal/client/   API client: signing with ssh-agent or a key file
+internal/clientcli/ command line client, shared by both binaries
 internal/config/   flags + TOML configuration
 internal/server/   HTTP API, admin interface, sessions, security middleware
 internal/sshkey/   OpenSSH public keys and SSHSIG signatures
