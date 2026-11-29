@@ -83,7 +83,10 @@ password; saving signs out every other session.
 
 - The **API keys** page registers the OpenSSH public keys (`ssh-ed25519`
   or `sk-ssh-ed25519@openssh.com`) allowed to use the API, each with a
-  `read` or `read-write` permission, and revokes them.
+  `read` or `read-write` permission and an optional expiry date and time
+  (server time zone), and revokes them. From its expiry on, a key's requests
+  get `401`; the key stays listed as *expired* until it is revoked, which is
+  also how to register the same key again with a new expiry.
 - Sessions are kept in memory (a restart signs everybody out) and expire
   after 30 minutes of inactivity, or 12 hours after sign-in.
 - After 5 failed sign-ins, a client must wait 1 s, then 2 s, 4 s... up to
@@ -97,7 +100,8 @@ password; saving signs out every other session.
 ## API
 
 Every request must be signed by a key registered on the admin **API keys**
-page; `read` keys may only `GET`. Unsigned or invalid requests get
+page, not revoked nor expired; `read` keys may only `GET`. Unsigned or
+invalid requests get
 `401 Unauthorized` (the reason is logged, never returned).
 
 | Method | Route | Description |
@@ -368,9 +372,9 @@ certificate renewal.
   strict Content-Security-Policy and anti-framing headers.
 - **API**: every request is signed with an SSH key over its method, path,
   host, body digest, a timestamp and a nonce, so it cannot be modified,
-  redirected or replayed. Keys have a `read` or `read-write` permission;
-  their records are sealed with the vault key, so editing the database
-  file cannot grant or restore access. Each request is logged with the name
+  redirected or replayed. Keys have a `read` or `read-write` permission
+  and an optional expiry; their records are sealed with the vault key, so editing the database
+  file cannot grant or restore access, nor extend an expiry. Each request is logged with the name
   of the key.
 - **Admin interface**: sign-in required; admin password hashed with Argon2id
   and sealed with the vault key; session cookie `HttpOnly`, `Secure`,

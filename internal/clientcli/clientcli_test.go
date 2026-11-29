@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 
@@ -74,7 +75,7 @@ func TestClientCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	if _, err := st.KeyAdd(ctx, "cli", string(pubLine), store.PermReadWrite); err != nil {
+	if _, err := st.KeyAdd(ctx, "cli", string(pubLine), store.PermReadWrite, time.Time{}); err != nil {
 		t.Fatal(err)
 	}
 	srv := httptest.NewServer(server.NewAPI(st, slog.New(slog.NewTextHandler(io.Discard, nil)), server.Options{}))

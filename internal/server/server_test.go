@@ -66,7 +66,7 @@ func registerKey(t *testing.T, st *store.Store, perm store.Permission) ssh.Signe
 	t.Helper()
 	signer := newSSHSigner(t)
 	line := string(ssh.MarshalAuthorizedKey(signer.PublicKey()))
-	if _, err := st.KeyAdd(context.Background(), "test-"+ssh.FingerprintSHA256(signer.PublicKey())[7:15], line, perm); err != nil {
+	if _, err := st.KeyAdd(context.Background(), "test-"+ssh.FingerprintSHA256(signer.PublicKey())[7:15], line, perm, time.Time{}); err != nil {
 		t.Fatal(err)
 	}
 	return signer

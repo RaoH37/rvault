@@ -218,12 +218,68 @@ func newKeyLine(t *testing.T, comment string) (line, fingerprint string) {
 	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(sp))) + " " + comment, ssh.FingerprintSHA256(sp)
 }
 
+func TestAPIKeyExpiry(t *testing.T) {
+	ctx := context.Background()
+	s, path := newTestStore(t)
+
+	var ve *ValidationError
+	past, _ := newKeyLine(t, "")
+	if _, err := s.KeyAdd(ctx, "past", past, PermRead, time.Now().Add(-time.Minute)); !errors.As(err, &ve) || ve.Field != "expires_at" {
+		t.Fatalf("expiry in the past: %v", err)
+	}
+
+	line, fp := newKeyLine(t, "")
+	expires := time.Now().Add(time.Hour).Round(0)
+	k, err := s.KeyAdd(ctx, "temp", line, PermRead, expires)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := expires.Truncate(time.Second)
+	if !k.ExpiresAt.Equal(want) || k.Expired() || !k.ExpiredAt(want) || k.ExpiredAt(want.Add(-time.Second)) {
+		t.Fatalf("new key: expires %v, want %v", k.ExpiresAt, want)
+	}
+	never, neverFP := newKeyLine(t, "")
+	if _, err := s.KeyAdd(ctx, "never", never, PermRead, time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+
+	// The expiry is sealed and survives a reopen and a rekey.
+	s.Close()
+	s = openTestPass(t, path, testPass)
+	if _, err := s.Rekey(ctx, []byte("another database passphrase"), fastKDF); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.KeyByFingerprint(ctx, fp)
+	if err != nil || !got.ExpiresAt.Equal(want) {
+		t.Fatalf("after rekey: %v %+v", err, got)
+	}
+	got, err = s.KeyByFingerprint(ctx, neverFP)
+	if err != nil || !got.ExpiresAt.IsZero() || got.ExpiredAt(time.Unix(1<<40, 0)) {
+		t.Fatalf("key without expiry: %v %+v", err, got)
+	}
+
+	// An expired key is still registered (it must be revoked to be added
+	// again), and revoking keeps its expiry.
+	if err := s.KeyRevoke(ctx, k.ID); err != nil {
+		t.Fatal(err)
+	}
+	list, err := s.KeyList(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range list {
+		if l.ID == k.ID && (!l.Revoked() || !l.ExpiresAt.Equal(want)) {
+			t.Fatalf("revoked key: %+v", l)
+		}
+	}
+}
+
 func TestAPIKeys(t *testing.T) {
 	ctx := context.Background()
 	s, path := newTestStore(t)
 	line, fp := newKeyLine(t, "ci@runner")
 
-	k, err := s.KeyAdd(ctx, " ci ", line, PermRead)
+	k, err := s.KeyAdd(ctx, " ci ", line, PermRead, time.Time{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,11 +301,11 @@ func TestAPIKeys(t *testing.T) {
 		"control in name": {"a\tb", other, PermRead},
 	} {
 		var ve *ValidationError
-		if _, err := s.KeyAdd(ctx, c.name, c.key, c.perm); !errors.As(err, &ve) {
+		if _, err := s.KeyAdd(ctx, c.name, c.key, c.perm, time.Time{}); !errors.As(err, &ve) {
 			t.Fatalf("%s: got %v, want a ValidationError", name, err)
 		}
 	}
-	k2, err := s.KeyAdd(ctx, "deploy", other, PermReadWrite)
+	k2, err := s.KeyAdd(ctx, "deploy", other, PermReadWrite, time.Time{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,7 +337,7 @@ func TestAPIKeys(t *testing.T) {
 	}
 
 	// A revoked key (and its name) can be registered again.
-	k3, err := s.KeyAdd(ctx, "ci", line, PermReadWrite)
+	k3, err := s.KeyAdd(ctx, "ci", line, PermReadWrite, time.Time{})
 	if err != nil {
 		t.Fatalf("re-add after revoke: %v", err)
 	}
@@ -313,7 +369,7 @@ func TestAPIKeyTampering(t *testing.T) {
 	t.Run("un-revoke via clear-text column", func(t *testing.T) {
 		s, _ := newTestStore(t)
 		line, fp := newKeyLine(t, "")
-		k, err := s.KeyAdd(ctx, "a", line, PermRead)
+		k, err := s.KeyAdd(ctx, "a", line, PermRead, time.Time{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -332,7 +388,7 @@ func TestAPIKeyTampering(t *testing.T) {
 		s, _ := newTestStore(t)
 		line, _ := newKeyLine(t, "")
 		_, attackerFP := newKeyLine(t, "")
-		if _, err := s.KeyAdd(ctx, "a", line, PermReadWrite); err != nil {
+		if _, err := s.KeyAdd(ctx, "a", line, PermReadWrite, time.Time{}); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := s.db.Exec(`UPDATE api_keys SET fingerprint = ?`, attackerFP); err != nil {
@@ -347,10 +403,10 @@ func TestAPIKeyTampering(t *testing.T) {
 		s, _ := newTestStore(t)
 		readLine, readFP := newKeyLine(t, "")
 		writeLine, _ := newKeyLine(t, "")
-		if _, err := s.KeyAdd(ctx, "reader", readLine, PermRead); err != nil {
+		if _, err := s.KeyAdd(ctx, "reader", readLine, PermRead, time.Time{}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.KeyAdd(ctx, "writer", writeLine, PermReadWrite); err != nil {
+		if _, err := s.KeyAdd(ctx, "writer", writeLine, PermReadWrite, time.Time{}); err != nil {
 			t.Fatal(err)
 		}
 		// Give the reader the writer's sealed record (and thus permission).

@@ -287,3 +287,32 @@ func TestNonceCache(t *testing.T) {
 		t.Fatalf("full cache: ok=%v full=%v", ok, full)
 	}
 }
+
+func TestAPIRefusesExpiredKey(t *testing.T) {
+	h, st := newTestHandlers(t, Options{})
+	signer := newSSHSigner(t)
+	line := string(ssh.MarshalAuthorizedKey(signer.PublicKey()))
+	// KeyAdd wants an expiry in the future of the real clock, and requests
+	// must not predate the server start (the fake clock).
+	start := h.clock.now()
+	if now := time.Now(); now.After(start) {
+		start = now
+	}
+	expires := start.Add(time.Hour).Truncate(time.Second)
+	if _, err := st.KeyAdd(context.Background(), "temp", line, store.PermRead, expires); err != nil {
+		t.Fatal(err)
+	}
+	get := func() int {
+		now := h.clock.now()
+		return send(t, h.api, "GET", "/credentials", "", sign(t, signer, "GET", "/credentials", "localhost", "", now)).Code
+	}
+
+	h.clock.advance(expires.Add(-time.Second).Sub(h.clock.now()))
+	if code := get(); code != http.StatusOK {
+		t.Fatalf("before expiry: %d", code)
+	}
+	h.clock.advance(time.Second)
+	if code := get(); code != http.StatusUnauthorized {
+		t.Fatalf("at expiry: %d", code)
+	}
+}

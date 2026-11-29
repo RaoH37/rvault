@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/RaoH37/rvault/internal/store"
 )
@@ -14,6 +15,26 @@ type keyForm struct {
 	Name       string
 	PublicKey  string
 	Permission store.Permission
+	ExpiresAt  string // as typed: "2006-01-02T15:04", "2006-01-02" or ""
+}
+
+// expiryLayouts are the accepted forms of the expiry field: the value of a
+// datetime-local input, or a date alone (midnight), in the server time zone.
+var expiryLayouts = []string{"2006-01-02T15:04", "2006-01-02T15:04:05", "2006-01-02"}
+
+// parseExpiry parses the optional expiry of the "add key" form; an empty
+// value means the key never expires.
+func parseExpiry(v string) (time.Time, error) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return time.Time{}, nil
+	}
+	for _, layout := range expiryLayouts {
+		if t, err := time.ParseInLocation(layout, v, time.Local); err == nil {
+			return t, nil
+		}
+	}
+	return time.Time{}, &store.ValidationError{Field: "expires_at", Msg: "must be a date and time, e.g. 2027-01-31T18:00"}
 }
 
 func (s *Server) keysPage(w http.ResponseWriter, r *http.Request, status int, form keyForm, errMsg string) {
@@ -48,8 +69,9 @@ func (s *Server) keysAdd(w http.ResponseWriter, r *http.Request) {
 		Name:       r.PostFormValue("name"),
 		PublicKey:  strings.TrimSpace(r.PostFormValue("public_key")),
 		Permission: store.Permission(r.PostFormValue("permission")),
+		ExpiresAt:  strings.TrimSpace(r.PostFormValue("expires_at")),
 	}
-	k, err := s.store.KeyAdd(r.Context(), form.Name, form.PublicKey, form.Permission)
+	k, err := s.addKey(r, form)
 	if err != nil {
 		var ve *store.ValidationError
 		if errors.As(err, &ve) {
@@ -59,10 +81,22 @@ func (s *Server) keysAdd(w http.ResponseWriter, r *http.Request) {
 		s.adminError(w, r, err)
 		return
 	}
+	expires := "never"
+	if !k.ExpiresAt.IsZero() {
+		expires = k.ExpiresAt.Format(time.RFC3339)
+	}
 	sess, _, _ := currentSession(r)
 	s.audit(r, "api_key_added", "by", sess.login, "key_id", k.ID, "key_name", k.Name,
-		"fingerprint", k.Fingerprint, "permission", string(k.Permission))
+		"fingerprint", k.Fingerprint, "permission", string(k.Permission), "expires_at", expires)
 	http.Redirect(w, r, "/admin/keys?ok=key-added", http.StatusSeeOther)
+}
+
+func (s *Server) addKey(r *http.Request, form keyForm) (*store.APIKey, error) {
+	expires, err := parseExpiry(form.ExpiresAt)
+	if err != nil {
+		return nil, err
+	}
+	return s.store.KeyAdd(r.Context(), form.Name, form.PublicKey, form.Permission, expires)
 }
 
 func (s *Server) keysRevoke(w http.ResponseWriter, r *http.Request) {

@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
@@ -49,7 +50,7 @@ func newServer(t *testing.T, signer ssh.Signer, perm store.Permission) (*httptes
 	}
 	t.Cleanup(func() { st.Close() })
 	if signer != nil {
-		if _, err := st.KeyAdd(context.Background(), "test", string(ssh.MarshalAuthorizedKey(signer.PublicKey())), perm); err != nil {
+		if _, err := st.KeyAdd(context.Background(), "test", string(ssh.MarshalAuthorizedKey(signer.PublicKey())), perm, time.Time{}); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -50,6 +50,9 @@ type APIKey struct {
 	CreatedAt   time.Time
 	LastUsedAt  time.Time // zero if never used
 	RevokedAt   time.Time // zero if active
+	// ExpiresAt is when the key stops being accepted; zero if it never
+	// expires. An expired key stays registered until it is revoked.
+	ExpiresAt time.Time
 	// Corrupted is set by KeyList when the row fails its integrity check;
 	// only ID, Name, Fingerprint and the timestamps are then meaningful.
 	Corrupted bool
@@ -57,6 +60,12 @@ type APIKey struct {
 
 // Revoked reports whether the key has been revoked.
 func (k *APIKey) Revoked() bool { return !k.RevokedAt.IsZero() }
+
+// ExpiredAt reports whether the key has expired at t.
+func (k *APIKey) ExpiredAt(t time.Time) bool { return !k.ExpiresAt.IsZero() && !t.Before(k.ExpiresAt) }
+
+// Expired reports whether the key has expired now.
+func (k *APIKey) Expired() bool { return k.ExpiredAt(time.Now()) }
 
 // ParseKey returns the parsed public key.
 func (k *APIKey) ParseKey() (*sshkey.Key, error) { return sshkey.Parse(k.PublicKey) }
@@ -71,12 +80,17 @@ type keyRecord struct {
 	Permission  Permission `json:"permission"`
 	CreatedAt   int64      `json:"created_at"`
 	RevokedAt   int64      `json:"revoked_at,omitempty"`
+	// ExpiresAt is sealed so that it cannot be extended by editing the
+	// database. Records written before it existed never expire.
+	ExpiresAt int64 `json:"expires_at,omitempty"`
 }
 
 func keyAAD(id int64) []byte { return []byte("apikey:" + strconv.FormatInt(id, 10)) }
 
-// KeyAdd registers a public key (authorized_keys format) under name.
-func (s *Store) KeyAdd(ctx context.Context, name, publicKey string, perm Permission) (*APIKey, error) {
+// KeyAdd registers a public key (authorized_keys format) under name. A
+// non-zero expiresAt, which must be in the future, is when the key stops
+// being accepted (truncated to the second).
+func (s *Store) KeyAdd(ctx context.Context, name, publicKey string, perm Permission, expiresAt time.Time) (*APIKey, error) {
 	name = strings.TrimSpace(name)
 	if err := validateKeyName(name); err != nil {
 		return nil, err
@@ -87,6 +101,15 @@ func (s *Store) KeyAdd(ctx context.Context, name, publicKey string, perm Permiss
 	key, err := sshkey.Parse(publicKey)
 	if err != nil {
 		return nil, &ValidationError{"public_key", err.Error()}
+	}
+	now := time.Now().Truncate(time.Second)
+	expires := int64(0)
+	if !expiresAt.IsZero() {
+		expiresAt = expiresAt.Truncate(time.Second)
+		if !expiresAt.After(now) {
+			return nil, &ValidationError{"expires_at", "must be in the future"}
+		}
+		expires = expiresAt.Unix()
 	}
 
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -100,7 +123,7 @@ func (s *Store) KeyAdd(ctx context.Context, name, publicKey string, perm Permiss
 		`SELECT name FROM api_keys WHERE fingerprint = ? AND revoked_at IS NULL`, key.Fingerprint).Scan(&other)
 	switch {
 	case err == nil:
-		return nil, &ValidationError{"public_key", fmt.Sprintf("this key is already registered as %q", other)}
+		return nil, &ValidationError{"public_key", fmt.Sprintf("this key is already registered as %q (revoke it to register it again)", other)}
 	case !errors.Is(err, sql.ErrNoRows):
 		return nil, fmt.Errorf("add API key: %w", err)
 	}
@@ -115,7 +138,6 @@ func (s *Store) KeyAdd(ctx context.Context, name, publicKey string, perm Permiss
 
 	// The AAD depends on the id assigned by SQLite: insert a placeholder,
 	// then write the sealed record within the same transaction.
-	now := time.Now().Truncate(time.Second)
 	res, err := tx.ExecContext(ctx,
 		`INSERT INTO api_keys(name, fingerprint, sealed, created_at) VALUES (?, ?, x'', ?)`,
 		name, key.Fingerprint, now.Unix())
@@ -133,6 +155,7 @@ func (s *Store) KeyAdd(ctx context.Context, name, publicKey string, perm Permiss
 		Fingerprint: key.Fingerprint,
 		Permission:  perm,
 		CreatedAt:   now.Unix(),
+		ExpiresAt:   expires,
 	}
 	sealed, err := s.seal(rec, keyAAD(id))
 	if err != nil {
@@ -176,9 +199,10 @@ func (s *Store) KeyList(ctx context.Context) ([]APIKey, error) {
 	return out, nil
 }
 
-// KeyByFingerprint returns the active key with the given fingerprint. It
-// returns ErrKeyNotFound if there is none, and an error wrapping
-// ErrCorrupted if the row fails its integrity check.
+// KeyByFingerprint returns the non-revoked key with the given fingerprint,
+// which may have expired (see APIKey.Expired). It returns ErrKeyNotFound if
+// there is none, and an error wrapping ErrCorrupted if the row fails its
+// integrity check.
 func (s *Store) KeyByFingerprint(ctx context.Context, fingerprint string) (*APIKey, error) {
 	row := s.db.QueryRowContext(ctx,
 		`SELECT id, name, fingerprint, sealed, created_at, last_used_at, revoked_at FROM api_keys
@@ -318,6 +342,9 @@ func (rec keyRecord) apiKey(id int64, keyType string, lastUsed time.Time) *APIKe
 	}
 	if rec.RevokedAt != 0 {
 		k.RevokedAt = time.Unix(rec.RevokedAt, 0)
+	}
+	if rec.ExpiresAt != 0 {
+		k.ExpiresAt = time.Unix(rec.ExpiresAt, 0)
 	}
 	return k
 }

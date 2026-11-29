@@ -4,7 +4,7 @@
   <p class="muted">Clients sign each API request with the private key matching one of these public keys.</p>
 {{if .Keys}}
 <table>
-  <thead><tr><th>Name</th><th>Permission</th><th>Fingerprint</th><th class="hide-sm">Added</th><th class="hide-sm">Last used</th><th>Status</th><th></th></tr></thead>
+  <thead><tr><th>Name</th><th>Permission</th><th>Fingerprint</th><th class="hide-sm">Added</th><th class="hide-sm">Last used</th><th>Expires</th><th>Status</th><th></th></tr></thead>
   <tbody>
   {{range .Keys}}
     <tr{{if .Revoked}} class="revoked"{{end}}>
@@ -13,8 +13,10 @@
       <td class="mono fp">{{.Fingerprint}}{{if .Type}}<br><span class="muted">{{.Type}}</span>{{end}}</td>
       <td class="hide-sm muted">{{date .CreatedAt}}</td>
       <td class="hide-sm muted">{{date .LastUsedAt}}</td>
+      <td class="muted">{{date .ExpiresAt}}</td>
       <td>{{if .Corrupted}}<span class="tag err" title="The record does not match its encrypted copy: the database may have been tampered with.">integrity check failed</span>
           {{else if .Revoked}}<span class="tag">revoked {{date .RevokedAt}}</span>
+          {{else if .Expired}}<span class="tag err" title="Requests signed by this key are refused. Revoke it to register the key again with a new expiry.">expired</span>
           {{else}}<span class="tag ok">active</span>{{end}}</td>
       <td>{{if not .Revoked}}<form method="post" action="/admin/keys/{{.ID}}/revoke" style="margin:0">
         <button class="btn danger" type="submit">Revoke</button></form>{{end}}</td>
@@ -36,6 +38,9 @@
         <select id="permission" name="permission">
           {{$cur := .KeyForm.Permission}}{{range .Permissions}}<option value="{{.}}" {{if eq . $cur}}selected{{end}}>{{.}}</option>{{end}}
         </select>
+      </div>
+      <div style="flex:0 0 220px"><label for="expires_at">Expires <span class="muted">(optional)</span></label>
+        <input type="datetime-local" id="expires_at" name="expires_at" value="{{.KeyForm.ExpiresAt}}" title="Server time. Leave empty for a key that never expires.">
       </div>
     </div>
     <label for="public_key">Public key <span class="muted">(one line: ssh-ed25519 or sk-ssh-ed25519@openssh.com)</span></label>

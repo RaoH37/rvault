@@ -116,6 +116,10 @@ func (s *Server) authenticate(next http.Handler) http.Handler {
 			s.writeError(w, r, err)
 			return
 		}
+		if key.ExpiredAt(now) {
+			deny("expired key", "key", key.Name, "expired_at", key.ExpiresAt)
+			return
+		}
 		pub, err := key.ParseKey()
 		if err != nil {
 			s.writeError(w, r, err)

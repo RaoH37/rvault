@@ -5,10 +5,12 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 
@@ -94,6 +96,51 @@ func TestKeysPage(t *testing.T) {
 	for _, bad := range []string{"/admin/keys/999/revoke", "/admin/keys/abc/revoke", "/admin/keys/-1/revoke"} {
 		if rec := postForm(t, h, bad, nil, cookie...); rec.Code != http.StatusNotFound {
 			t.Fatalf("%s: %d", bad, rec.Code)
+		}
+	}
+}
+
+func TestKeysExpiry(t *testing.T) {
+	h, st, cookie := newAdminHandler(t)
+	ctx := context.Background()
+	add := func(name, key, expires string) *httptest.ResponseRecorder {
+		return postForm(t, h, "/admin/keys", url.Values{
+			"name": {name}, "public_key": {key}, "permission": {"read"}, "expires_at": {expires},
+		}, cookie...)
+	}
+
+	line, fp := testKeyLine(t, "")
+	expires := time.Now().Add(48 * time.Hour).Truncate(time.Minute)
+	field := expires.Format("2006-01-02T15:04") // as sent by a datetime-local input
+	if rec := add("temp", line, field); rec.Code != http.StatusSeeOther {
+		t.Fatalf("add: %d %s", rec.Code, rec.Body)
+	}
+	k, err := st.KeyByFingerprint(ctx, fp)
+	if err != nil || !k.ExpiresAt.Equal(expires) {
+		t.Fatalf("stored key: %v %+v, want expiry %v", err, k, expires)
+	}
+	body := do(t, h, "GET", "/admin/keys", "", cookie...).Body.String()
+	if !strings.Contains(body, expires.Format("2006-01-02 15:04")) {
+		t.Fatalf("expiry not listed: %s", body)
+	}
+
+	// Without expiry, the key never expires.
+	line2, fp2 := testKeyLine(t, "")
+	if rec := add("forever", line2, ""); rec.Code != http.StatusSeeOther {
+		t.Fatalf("add without expiry: %d %s", rec.Code, rec.Body)
+	}
+	if k, err := st.KeyByFingerprint(ctx, fp2); err != nil || !k.ExpiresAt.IsZero() {
+		t.Fatalf("key without expiry: %v %+v", err, k)
+	}
+
+	for name, c := range map[string]struct{ value, want string }{
+		"past":    {time.Now().Add(-time.Hour).Format("2006-01-02T15:04"), "must be in the future"},
+		"garbage": {"tomorrow", "must be a date and time"},
+	} {
+		rec := add("x", mustLine(t), c.value)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), c.want) ||
+			!strings.Contains(rec.Body.String(), `value="`+c.value+`"`) {
+			t.Fatalf("%s: %d %s", name, rec.Code, rec.Body)
 		}
 	}
 }
