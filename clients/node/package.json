@@ -1,0 +1,54 @@
+{
+  "name": "rvault",
+  "version": "0.1.0",
+  "description": "Client library of rvault, a credentials vault with an SSH-signed API",
+  "keywords": [
+    "credentials",
+    "secrets",
+    "vault",
+    "ssh",
+    "ed25519"
+  ],
+  "homepage": "https://github.com/RaoH37/rvault/tree/main/clients/node",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/RaoH37/rvault.git",
+    "directory": "clients/node"
+  },
+  "license": "MIT",
+  "author": "Maxime Désécot",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "!dist/**/*.map"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "sideEffects": false,
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "test": "rm -rf .test-build && tsc -p tsconfig.json && node --test --test-concurrency=1 '.test-build/test/**/*.test.js'",
+    "lint": "eslint . && prettier --check .",
+    "format": "prettier --write .",
+    "check": "npm run lint && npm test",
+    "prepack": "npm run build"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^22.20.7",
+    "eslint": "^10.16.0",
+    "eslint-config-prettier": "^10.1.9",
+    "prettier": "^3.10.1",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.74.0"
+  }
+}
