@@ -1,6 +1,6 @@
-# Configuration of the credentials service
-# (read with: credentials -config /etc/credentials/config.toml).
-# Apply changes with: sudo systemctl restart credentials
+# Configuration of the rvault service
+# (read with: rvaultd -config /etc/rvault/config.toml).
+# Apply changes with: sudo systemctl restart rvaultd
 
 # API listen address.
 addr = "127.0.0.1:12345"
@@ -11,15 +11,15 @@ admin_addr = "127.0.0.1:12346"
 # TLS: "off" (plain HTTP, loopback addresses only), "on" (HTTPS, TLS 1.3) or
 # "proxy" (plain HTTP behind a TLS-terminating reverse proxy).
 # Exposing the server also requires allowing the network in systemd
-# ("sudo systemctl edit credentials"): IPAddressAllow=any (or a range).
+# ("sudo systemctl edit rvaultd"): IPAddressAllow=any (or a range).
 tls = "off"
 
 # With tls = "on": PEM files. "credential:NAME" reads a systemd credential;
 # keep the private key out of this file's directory with a drop-in
-# ("sudo systemctl edit credentials"):
+# ("sudo systemctl edit rvaultd"):
 #   [Service]
-#   LoadCredential=tls.key:/etc/credentials/tls.key
-#tls_cert = "/etc/credentials/tls.crt"
+#   LoadCredential=tls.key:/etc/rvault/tls.key
+#tls_cert = "/etc/rvault/tls.crt"
 #tls_key = "credential:tls.key"
 
 # With tls = "proxy": addresses or CIDR prefixes of the proxies allowed to
@@ -31,12 +31,12 @@ tls = "off"
 
 # SQLite database location.
 # The service is sandboxed (ProtectSystem=strict, ProtectHome=yes): only
-# /var/lib/credentials is writable. To use another location, add an override
-# with "sudo systemctl edit credentials":
+# /var/lib/rvault is writable. To use another location, add an override
+# with "sudo systemctl edit rvaultd":
 #   [Service]
 #   ReadWritePaths=/other/directory
-db = "/var/lib/credentials/credentials.db"
+db = "/var/lib/rvault/rvault.db"
 
 # The passphrase is NOT stored in this file: it is encrypted by systemd-creds
-# (TPM2 + host key) in /etc/credentials/passphrase.cred.
-# To set or change it: sudo credentials-passphrase [--change]
+# (TPM2 + host key) in /etc/rvault/passphrase.cred.
+# To set or change it: sudo rvault-passphrase [--change]

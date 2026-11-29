@@ -1,18 +1,18 @@
 #!/bin/bash
-# Resets the admin account of the credentials service: the next sign-in
+# Resets the admin account of the rvault service: the next sign-in
 # uses the login "admin" and the database passphrase, then asks for a new
 # admin password.
 #
-#   sudo credentials-admin-reset
+#   sudo rvault-admin-reset
 #
-# The passphrase is decrypted from /etc/credentials/passphrase.cred, as the
+# The passphrase is decrypted from /etc/rvault/passphrase.cred, as the
 # service does at start-up (it is asked for if that fails). The service is
 # stopped during the reset, then restarted.
 set -euo pipefail
 
-CRED=/etc/credentials/passphrase.cred
-CONFIG=/etc/credentials/config.toml
-SERVICE=credentials.service
+CRED=/etc/rvault/passphrase.cred
+CONFIG=/etc/rvault/config.toml
+SERVICE=rvaultd.service
 
 case "${1:-}" in
 "") ;;
@@ -41,7 +41,7 @@ if have_systemd && systemctl is-active --quiet "$SERVICE"; then
 fi
 restart() {
 	if [[ $was_active == yes ]]; then
-		systemctl start "$SERVICE" && echo "credentials service started."
+		systemctl start "$SERVICE" && echo "rvault service started."
 	fi
 }
 trap restart EXIT
@@ -49,8 +49,8 @@ trap restart EXIT
 # Run as the service user, owner of the database files. The passphrase goes
 # through a pipe: it never appears in ps nor in the environment.
 if [[ -e $CRED ]] && systemd-creds decrypt --name=passphrase "$CRED" - 2>/dev/null |
-	runuser -u credentials -- /usr/bin/credentials admin-reset -config "$CONFIG" -stdin; then
+	runuser -u rvault -- /usr/bin/rvaultd admin-reset -config "$CONFIG" -stdin; then
 	exit 0
 fi
 echo "Could not use $CRED: enter the database passphrase."
-runuser -u credentials -- /usr/bin/credentials admin-reset -config "$CONFIG"
+runuser -u rvault -- /usr/bin/rvaultd admin-reset -config "$CONFIG"

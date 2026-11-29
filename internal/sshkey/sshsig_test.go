@@ -31,17 +31,17 @@ func TestSignVerify(t *testing.T) {
 	signer, _ := newSigner(t)
 	other, _ := newSigner(t)
 	msg := []byte("GET /credentials")
-	blob, err := Sign(signer, "credentials-api", msg)
+	blob, err := Sign(signer, "rvault-api", msg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := Verify(signer.PublicKey(), "credentials-api", msg, blob); err != nil {
+	if err := Verify(signer.PublicKey(), "rvault-api", msg, blob); err != nil {
 		t.Fatalf("valid signature rejected: %v", err)
 	}
 
 	tampered := append([]byte(nil), blob...)
 	tampered[len(tampered)-1] ^= 1
-	otherBlob, err := Sign(other, "credentials-api", msg)
+	otherBlob, err := Sign(other, "rvault-api", msg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,15 +54,15 @@ func TestSignVerify(t *testing.T) {
 		namespace string
 		msg, blob []byte
 	}{
-		"other message":     {signer.PublicKey(), "credentials-api", []byte("GET /credentials/1"), blob},
-		"other namespace":   {signer.PublicKey(), "credentials-api", msg, gitBlob},
+		"other message":     {signer.PublicKey(), "rvault-api", []byte("GET /credentials/1"), blob},
+		"other namespace":   {signer.PublicKey(), "rvault-api", msg, gitBlob},
 		"empty namespace":   {signer.PublicKey(), "", msg, blob},
-		"other key":         {other.PublicKey(), "credentials-api", msg, blob},
-		"signed by another": {signer.PublicKey(), "credentials-api", msg, otherBlob},
-		"tampered":          {signer.PublicKey(), "credentials-api", msg, tampered},
-		"truncated":         {signer.PublicKey(), "credentials-api", msg, blob[:len(blob)/2]},
-		"garbage":           {signer.PublicKey(), "credentials-api", msg, []byte("SSHSIGgarbage")},
-		"empty":             {signer.PublicKey(), "credentials-api", msg, nil},
+		"other key":         {other.PublicKey(), "rvault-api", msg, blob},
+		"signed by another": {signer.PublicKey(), "rvault-api", msg, otherBlob},
+		"tampered":          {signer.PublicKey(), "rvault-api", msg, tampered},
+		"truncated":         {signer.PublicKey(), "rvault-api", msg, blob[:len(blob)/2]},
+		"garbage":           {signer.PublicKey(), "rvault-api", msg, []byte("SSHSIGgarbage")},
+		"empty":             {signer.PublicKey(), "rvault-api", msg, nil},
 	} {
 		if err := Verify(c.pub, c.namespace, c.msg, c.blob); err == nil {
 			t.Errorf("%s: accepted", name)
@@ -117,14 +117,14 @@ func TestInteropSSHKeygen(t *testing.T) {
 	signer, priv := newSigner(t)
 	keyPath := writeKeyPair(t, priv)
 	dir := filepath.Dir(keyPath)
-	msg := []byte("credentials-sig-v1\nGET\n/credentials\nlocalhost")
+	msg := []byte("rvault-sig-v1\nGET\n/credentials\nlocalhost")
 	msgPath := filepath.Join(dir, "msg")
 	if err := os.WriteFile(msgPath, msg, 0o600); err != nil {
 		t.Fatal(err)
 	}
 
 	// ssh-keygen signs, we verify.
-	out, err := exec.Command("ssh-keygen", "-Y", "sign", "-q", "-f", keyPath, "-n", "credentials-api", msgPath).CombinedOutput()
+	out, err := exec.Command("ssh-keygen", "-Y", "sign", "-q", "-f", keyPath, "-n", "rvault-api", msgPath).CombinedOutput()
 	if err != nil {
 		t.Fatalf("ssh-keygen -Y sign: %v: %s", err, out)
 	}
@@ -132,12 +132,12 @@ func TestInteropSSHKeygen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := Verify(signer.PublicKey(), "credentials-api", msg, dearmor(t, string(sig))); err != nil {
+	if err := Verify(signer.PublicKey(), "rvault-api", msg, dearmor(t, string(sig))); err != nil {
 		t.Fatalf("signature from ssh-keygen rejected: %v", err)
 	}
 
 	// We sign, ssh-keygen verifies.
-	blob, err := Sign(signer, "credentials-api", msg)
+	blob, err := Sign(signer, "rvault-api", msg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +153,7 @@ func TestInteropSSHKeygen(t *testing.T) {
 	if err := os.WriteFile(signers, append([]byte("test "), pub...), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command("ssh-keygen", "-Y", "verify", "-f", signers, "-I", "test", "-n", "credentials-api", "-s", sigPath)
+	cmd := exec.Command("ssh-keygen", "-Y", "verify", "-f", signers, "-I", "test", "-n", "rvault-api", "-s", sigPath)
 	cmd.Stdin = strings.NewReader(string(msg))
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("ssh-keygen rejected our signature: %v: %s", err, out)

@@ -1,4 +1,4 @@
-Template: credentials/passphrase
+Template: rvault-server/passphrase
 Type: password
 Description: Passphrase used to encrypt the credentials:
  This passphrase derives the key that encrypts the "credentials" column of
@@ -6,21 +6,21 @@ Description: Passphrase used to encrypt the credentials:
  with this machine's TPM2 chip and host key so the service can start on its
  own. Use at least 12 characters.
  .
- If a database already exists in /var/lib/credentials, enter the passphrase
+ If a database already exists in /var/lib/rvault, enter the passphrase
  it was created with.
  .
- Leave empty to set it later with: sudo credentials-passphrase
+ Leave empty to set it later with: sudo rvault-passphrase
 
-Template: credentials/passphrase-again
+Template: rvault-server/passphrase-again
 Type: password
 Description: Confirm the passphrase:
 
-Template: credentials/passphrase-mismatch
+Template: rvault-server/passphrase-mismatch
 Type: error
 Description: Passphrases do not match
  The two entries are different. Please try again.
 
-Template: credentials/passphrase-too-short
+Template: rvault-server/passphrase-too-short
 Type: error
 Description: Passphrase too short
  The passphrase must be at least 12 characters long.

@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/RaoH37/credentials/internal/store"
+	"github.com/RaoH37/rvault/internal/store"
 )
 
 // maxFormSize bounds the login and account forms.

@@ -9,9 +9,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/RaoH37/credentials/internal/apisig"
-	"github.com/RaoH37/credentials/internal/sshkey"
-	"github.com/RaoH37/credentials/internal/store"
+	"github.com/RaoH37/rvault/internal/apisig"
+	"github.com/RaoH37/rvault/internal/sshkey"
+	"github.com/RaoH37/rvault/internal/store"
 )
 
 const (

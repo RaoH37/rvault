@@ -1,5 +1,5 @@
-// Package clientcli implements the command line client of the credentials
-// API, shared by the credentials-client binary and "credentials client".
+// Package clientcli implements rvault, the command line client of the rvault
+// API.
 //
 // It must not depend on the server packages (store, server, vault), so that
 // the client binary stays small and free of SQLite.
@@ -18,12 +18,12 @@ import (
 
 	"golang.org/x/term"
 
-	"github.com/RaoH37/credentials/internal/client"
+	"github.com/RaoH37/rvault/internal/client"
 )
 
 const usage = `Usage: %[1]s [options] <command> [arguments]
 
-Calls the API of a credentials server, signing each request with an SSH key
+Calls the API of an rvault server, signing each request with an SSH key
 (from ssh-agent when available, otherwise from the key file).
 
 Commands:
@@ -40,23 +40,22 @@ Commands:
 
 An all-digit reference is an id; anything else is a name.
 
-The server URL comes from -url, else $CREDENTIALS_URL, else the "url" key of
+The server URL comes from -url, else $RVAULT_URL, else the "url" key of
 the client configuration, else %[2]s.
 
 Options:
 `
 
 // Run runs the client with the command line args (without the program
-// name). prog is the command name shown in messages, e.g.
-// "credentials-client" or "credentials client". If version is not empty, a
-// -version flag prints it.
+// name). prog is the command name shown in messages, e.g. "rvault". If
+// version is not empty, a -version flag prints it.
 func Run(ctx context.Context, prog, version string, args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet(prog, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	configPath := fs.String("config", "", "client configuration `file` (default "+client.DefaultConfigPath()+")")
-	urlFlag := fs.String("url", "", "server `URL` (default $CREDENTIALS_URL, then the configuration, then "+client.DefaultURL+")")
-	keyFlag := fs.String("key", "", "private key `file` (default $CREDENTIALS_KEY; with ssh-agent, its .pub selects the key)")
-	caFlag := fs.String("ca", "", "extra trusted CA certificates, PEM `file` (default $CREDENTIALS_CA)")
+	urlFlag := fs.String("url", "", "server `URL` (default $RVAULT_URL, then the configuration, then "+client.DefaultURL+")")
+	keyFlag := fs.String("key", "", "private key `file` (default $RVAULT_KEY; with ssh-agent, its .pub selects the key)")
+	caFlag := fs.String("ca", "", "extra trusted CA certificates, PEM `file` (default $RVAULT_CA)")
 	var showVersion *bool
 	if version != "" {
 		showVersion = fs.Bool("version", false, "print the version and exit")

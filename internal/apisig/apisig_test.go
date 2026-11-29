@@ -9,13 +9,13 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/RaoH37/credentials/internal/sshkey"
+	"github.com/RaoH37/rvault/internal/sshkey"
 )
 
 func TestCanonical(t *testing.T) {
 	p := Params{KeyID: "SHA256:abc", Timestamp: 1764331200, Nonce: "0123456789abcdef"}
 	got := Canonical("post", "/credentials?x=1", "Vault.Example:8443", p, Digest([]byte("{}")))
-	want := "credentials-sig-v1\nPOST\n/credentials?x=1\nvault.example\n1764331200\n0123456789abcdef\nSHA256:abc\n" +
+	want := "rvault-sig-v1\nPOST\n/credentials?x=1\nvault.example\n1764331200\n0123456789abcdef\nSHA256:abc\n" +
 		"sha-256=:RBNvo1WzZ4oRRq0W9+hknpT7T8If536DEMBg9hyq/4o=:"
 	if got != want {
 		t.Fatalf("canonical string:\n%s\nwant:\n%s", got, want)

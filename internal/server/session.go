@@ -10,7 +10,7 @@ import (
 )
 
 const (
-	sessionCookie   = "credentials_admin"
+	sessionCookie   = "rvault_admin"
 	sessionIdleTTL  = 30 * time.Minute
 	sessionMaxTTL   = 12 * time.Hour
 	maxSessions     = 64

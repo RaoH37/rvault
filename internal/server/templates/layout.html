@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{.Title}} · Credentials</title>
+<title>{{.Title}} · rvault</title>
 <style>
   :root { --bg:#f6f7f9; --card:#fff; --fg:#1d2330; --muted:#6b7280; --border:#dde1e7; --accent:#2563eb; --danger:#dc2626; --ok:#15803d; }
   @media (prefers-color-scheme: dark) { :root { --bg:#111418; --card:#1a1f26; --fg:#e5e7eb; --muted:#9ca3af; --border:#2d343e; --accent:#60a5fa; --danger:#f87171; --ok:#4ade80; } }
@@ -42,7 +42,7 @@
 </head>
 <body>
 <header>
-  <a href="/admin">Credentials</a>
+  <a href="/admin">rvault</a>
   {{if .User}}<nav class="nav">
     {{if not .MustChange}}<a class="btn primary" href="/admin/new">+ New</a>
     <a class="btn" href="/admin/keys">API keys</a>

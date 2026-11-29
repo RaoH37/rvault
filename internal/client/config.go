@@ -19,7 +19,7 @@ const DefaultURL = "http://localhost:12345"
 const MaxContentSize = 1 << 20
 
 // Config is the client configuration. Precedence: flags > environment
-// (CREDENTIALS_URL, CREDENTIALS_KEY, CREDENTIALS_CA) > file > defaults.
+// (RVAULT_URL, RVAULT_KEY, RVAULT_CA) > file > defaults.
 type Config struct {
 	URL string `toml:"url"`
 	// Key is the private key file; with ssh-agent, only its .pub file is
@@ -29,7 +29,7 @@ type Config struct {
 	CA string `toml:"ca"`
 }
 
-// DefaultConfigPath returns $XDG_CONFIG_HOME/credentials/client.toml (or
+// DefaultConfigPath returns $XDG_CONFIG_HOME/rvault/client.toml (or
 // ~/.config/...).
 func DefaultConfigPath() string {
 	dir := os.Getenv("XDG_CONFIG_HOME")
@@ -40,7 +40,7 @@ func DefaultConfigPath() string {
 		}
 		dir = filepath.Join(home, ".config")
 	}
-	return filepath.Join(dir, "credentials", "client.toml")
+	return filepath.Join(dir, "rvault", "client.toml")
 }
 
 // LoadConfig reads the configuration file at path. A missing file is an
@@ -60,9 +60,9 @@ func LoadConfig(path string, required bool) (Config, error) {
 		}
 	}
 	for env, dst := range map[string]*string{
-		"CREDENTIALS_URL": &cfg.URL,
-		"CREDENTIALS_KEY": &cfg.Key,
-		"CREDENTIALS_CA":  &cfg.CA,
+		"RVAULT_URL": &cfg.URL,
+		"RVAULT_KEY": &cfg.Key,
+		"RVAULT_CA":  &cfg.CA,
 	} {
 		if v := os.Getenv(env); v != "" {
 			*dst = v

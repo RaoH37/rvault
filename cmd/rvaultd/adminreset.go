@@ -10,11 +10,11 @@ import (
 	"io"
 	"os"
 
-	"github.com/RaoH37/credentials/internal/config"
-	"github.com/RaoH37/credentials/internal/store"
+	"github.com/RaoH37/rvault/internal/config"
+	"github.com/RaoH37/rvault/internal/store"
 )
 
-// runAdminReset implements "credentials admin-reset": it removes the admin
+// runAdminReset implements "rvaultd admin-reset": it removes the admin
 // password, so that the next sign-in uses "admin" and the database
 // passphrase (and must set a new password).
 func runAdminReset(ctx context.Context, args []string, stderr io.Writer) error {
@@ -23,7 +23,7 @@ func runAdminReset(ctx context.Context, args []string, stderr io.Writer) error {
 	resolve := config.Flags(fs)
 	fromStdin := fs.Bool("stdin", false, "read the database passphrase from the first line of stdin")
 	fs.Usage = func() {
-		fmt.Fprint(fs.Output(), "Usage: credentials admin-reset [options]\n\n"+
+		fmt.Fprint(fs.Output(), "Usage: rvaultd admin-reset [options]\n\n"+
 			"Resets the admin account: the next sign-in uses the login \""+store.DefaultAdminLogin+"\"\n"+
 			"and the database passphrase, then asks for a new password.\n"+
 			"The server must be stopped while the command runs.\n\n"+

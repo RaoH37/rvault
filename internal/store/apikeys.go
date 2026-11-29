@@ -11,7 +11,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/RaoH37/credentials/internal/sshkey"
+	"github.com/RaoH37/rvault/internal/sshkey"
 )
 
 // MaxKeyNameLen bounds API key names.

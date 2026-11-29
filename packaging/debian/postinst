@@ -2,64 +2,50 @@
 set -e
 . /usr/share/debconf/confmodule
 
-CRED=/etc/credentials/passphrase.cred
+CRED=/etc/rvault/passphrase.cred
 
 forget_passphrase() {
 	# Do not leave the passphrase in the debconf database.
-	db_set credentials/passphrase "" || true
-	db_set credentials/passphrase-again "" || true
-	db_fset credentials/passphrase seen false || true
-	db_fset credentials/passphrase-again seen false || true
+	db_set rvault-server/passphrase "" || true
+	db_set rvault-server/passphrase-again "" || true
+	db_fset rvault-server/passphrase seen false || true
+	db_fset rvault-server/passphrase-again seen false || true
 }
 
 case "$1" in
 configure)
-	systemd-sysusers /usr/lib/sysusers.d/credentials.conf
-	install -d -m 0700 -o credentials -g credentials /var/lib/credentials
-	# Earlier versions of encrypt-passphrase set /etc/credentials to 0700,
-	# which prevented the service user from reading config.toml.
-	chmod 0755 /etc/credentials
+	systemd-sysusers /usr/lib/sysusers.d/rvault.conf
+	install -d -m 0700 -o rvault -g rvault /var/lib/rvault
+	# The service user must be able to traverse /etc/rvault to read
+	# config.toml; the .cred file is protected by its own 0600 mode.
+	chmod 0755 /etc/rvault
 	# Only root may change the configuration; the service may read it.
-	if [ -e /etc/credentials/config.toml ]; then
-		chown root:credentials /etc/credentials/config.toml
-		chmod 0640 /etc/credentials/config.toml
+	if [ -e /etc/rvault/config.toml ]; then
+		chown root:rvault /etc/rvault/config.toml
+		chmod 0640 /etc/rvault/config.toml
 	fi
 
 	if [ ! -e "$CRED" ]; then
-		db_get credentials/passphrase || true
+		db_get rvault-server/passphrase || true
 		if [ -n "$RET" ]; then
-			printf '%s' "$RET" | /usr/lib/credentials/encrypt-passphrase "$CRED"
+			printf '%s' "$RET" | /usr/lib/rvault/encrypt-passphrase "$CRED"
 		fi
 	fi
 	forget_passphrase
 
 	if [ -d /run/systemd/system ]; then
 		systemctl daemon-reload
-		systemctl enable --quiet credentials.service
+		systemctl enable --quiet rvaultd.service
 		if [ -e "$CRED" ]; then
 			# Install or upgrade: (re)start with the new binary.
-			systemctl restart credentials.service || \
-				echo "credentials: the service did not start, see: journalctl -u credentials" >&2
+			systemctl restart rvaultd.service || \
+				echo "rvault-server: the service did not start, see: journalctl -u rvaultd" >&2
 		fi
 	fi
 
 	if [ ! -e "$CRED" ]; then
-		echo "credentials: no passphrase configured, the service will not start."
-		echo "credentials: run \"sudo credentials-passphrase\"."
-	fi
-
-	# $2 is the previously configured version, empty on first install.
-	if [ -n "${2:-}" ] && dpkg --compare-versions "$2" lt 0.3.0; then
-		cat <<-'EOF'
-		credentials: version 0.3.0 changes how the service is used:
-		credentials:  - the admin interface moved to http://localhost:12346/admin and
-		credentials:    requires a sign-in: login "admin" + database passphrase the first
-		credentials:    time, then choose an admin password;
-		credentials:  - every API request must be signed by an SSH key registered on the
-		credentials:    admin "API keys" page: use "credentials-client" or
-		credentials:    /usr/share/doc/credentials-client/examples/credentials-curl.
-		credentials: See /usr/share/doc/credentials/README.md.
-		EOF
+		echo "rvault-server: no passphrase configured, the service will not start."
+		echo "rvault-server: run \"sudo rvault-passphrase\"."
 	fi
 	;;
 esac

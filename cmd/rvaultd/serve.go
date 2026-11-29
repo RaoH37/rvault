@@ -16,22 +16,22 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/RaoH37/credentials/internal/config"
-	"github.com/RaoH37/credentials/internal/server"
-	"github.com/RaoH37/credentials/internal/store"
+	"github.com/RaoH37/rvault/internal/config"
+	"github.com/RaoH37/rvault/internal/server"
+	"github.com/RaoH37/rvault/internal/store"
 )
 
 func runServe(ctx context.Context, args []string, stderr io.Writer) error {
-	fs := flag.NewFlagSet("credentials", flag.ContinueOnError)
+	fs := flag.NewFlagSet("rvaultd", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	resolve := config.Flags(fs)
 	showVersion := fs.Bool("version", false, "print the version and exit")
 	fs.Usage = func() {
 		fmt.Fprint(fs.Output(), "Usage:\n"+
-			"  credentials [options]          start the server\n"+
-			"  credentials rekey [options]    change the database passphrase (see: credentials rekey -h)\n"+
-			"  credentials admin-reset [options]  reset the admin account (see: credentials admin-reset -h)\n"+
-			"  credentials client <command>   call the API of a server (see: credentials client -h)\n\n"+
+			"  rvaultd [options]              start the server\n"+
+			"  rvaultd rekey [options]        change the database passphrase (see: rvaultd rekey -h)\n"+
+			"  rvaultd admin-reset [options]  reset the admin account (see: rvaultd admin-reset -h)\n\n"+
+			"The command line client is rvault (see: rvault -h).\n\n"+
 			"Options:\n")
 		fs.PrintDefaults()
 	}

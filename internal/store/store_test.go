@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/RaoH37/credentials/internal/vault"
+	"github.com/RaoH37/rvault/internal/vault"
 )
 
 // fastKDF keeps tests fast; production uses vault.DefaultKDFParams.

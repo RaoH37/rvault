@@ -19,7 +19,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/RaoH37/credentials/internal/store"
+	"github.com/RaoH37/rvault/internal/store"
 )
 
 //go:embed templates/*.html

@@ -16,7 +16,7 @@ import (
 const MinPassphraseLen = 12
 
 const (
-	envPassphrase     = "CREDENTIALS_PASSPHRASE"
+	envPassphrase     = "RVAULT_PASSPHRASE"
 	envSystemdCredDir = "CREDENTIALS_DIRECTORY"
 	systemdCredName   = "passphrase"
 	maxPassphraseSize = 4096
@@ -27,7 +27,7 @@ var errNoPassphrase = errors.New("no passphrase available: no systemd credential
 // readPassphrase returns the passphrase from, in order:
 //  1. the systemd credential "passphrase" ($CREDENTIALS_DIRECTORY/passphrase),
 //     decrypted by systemd when the service starts (LoadCredentialEncrypted);
-//  2. the CREDENTIALS_PASSPHRASE environment variable, which is then removed
+//  2. the RVAULT_PASSPHRASE environment variable, which is then removed
 //     from the environment;
 //  3. an interactive prompt, with confirmation when isNew is true.
 func readPassphrase(isNew bool, stderr io.Writer) ([]byte, error) {

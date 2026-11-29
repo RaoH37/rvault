@@ -12,9 +12,9 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/RaoH37/credentials/internal/apisig"
-	"github.com/RaoH37/credentials/internal/sshkey"
-	"github.com/RaoH37/credentials/internal/store"
+	"github.com/RaoH37/rvault/internal/apisig"
+	"github.com/RaoH37/rvault/internal/sshkey"
+	"github.com/RaoH37/rvault/internal/store"
 )
 
 // signWith builds an Authorization header with full control over its parts.

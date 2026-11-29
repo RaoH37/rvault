@@ -1,4 +1,4 @@
-// Package client is a Go client for the credentials API: it signs every
+// Package client is a Go client for the rvault API: it signs every
 // request with an SSH key (see package apisig).
 package client
 
@@ -21,7 +21,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/RaoH37/credentials/internal/apisig"
+	"github.com/RaoH37/rvault/internal/apisig"
 )
 
 // maxResponseSize bounds responses: the largest credential plus JSON

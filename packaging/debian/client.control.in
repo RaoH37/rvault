@@ -1,11 +1,11 @@
-Package: credentials-client
+Package: rvault
 Version: @VERSION@
 Section: utils
 Priority: optional
 Architecture: @ARCH@
 Maintainer: @MAINTAINER@
-Description: command line client of the credentials vault
- Lists, reads, creates, updates and deletes the credentials stored on a
- credentials server, signing each API request with an SSH key (ssh-agent,
+Description: command line client of the rvault credentials vault
+ Lists, reads, creates, updates and deletes the credentials stored on an
+ rvault server, signing each API request with an SSH key (ssh-agent,
  Ed25519 and FIDO keys supported). The server URL is given with -url or
- CREDENTIALS_URL. Installs neither the server nor a service.
+ RVAULT_URL. Installs neither the server nor a service.

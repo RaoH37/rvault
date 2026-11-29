@@ -7,8 +7,8 @@ LDFLAGS := -s -w -X main.version=$(or $(VERSION),dev)
 .PHONY: build test vet check deb install install-client clean
 
 build:
-	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o credentials ./cmd/credentials
-	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o credentials-client ./cmd/credentials-client
+	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o rvaultd ./cmd/rvaultd
+	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o rvault ./cmd/rvault
 
 test:
 	go test -race -count=1 ./...
@@ -24,11 +24,11 @@ deb:
 
 # Server and client.
 install: deb
-	sudo apt install ./dist/credentials_$(DEB_VERSION)_$(DEB_ARCH).deb ./dist/credentials-client_$(DEB_VERSION)_$(DEB_ARCH).deb
+	sudo apt install ./dist/rvault-server_$(DEB_VERSION)_$(DEB_ARCH).deb ./dist/rvault_$(DEB_VERSION)_$(DEB_ARCH).deb
 
 # Client only, for machines without the server.
 install-client: deb
-	sudo apt install ./dist/credentials-client_$(DEB_VERSION)_$(DEB_ARCH).deb
+	sudo apt install ./dist/rvault_$(DEB_VERSION)_$(DEB_ARCH).deb
 
 clean:
-	rm -rf credentials credentials-client dist
+	rm -rf rvaultd rvault dist

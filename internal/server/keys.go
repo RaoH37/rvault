@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/RaoH37/credentials/internal/store"
+	"github.com/RaoH37/rvault/internal/store"
 )
 
 // keyForm holds the input of the "add key" form, to re-display it on error.

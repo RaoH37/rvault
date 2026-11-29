@@ -5,7 +5,7 @@
 // A request is signed with an SSH key (SSHSIG format, namespace Namespace)
 // over:
 //
-//	credentials-sig-v1
+//	rvault-sig-v1
 //	<METHOD>
 //	<request URI: path and query, as sent>
 //	<host: lowercase, without port>
@@ -33,19 +33,19 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/RaoH37/credentials/internal/sshkey"
+	"github.com/RaoH37/rvault/internal/sshkey"
 )
 
 const (
 	// Namespace is the SSHSIG namespace of API signatures: a signature made
 	// for another purpose (git commits, files...) is never valid here.
-	Namespace = "credentials-api"
+	Namespace = "rvault-api"
 	// Scheme is the Authorization scheme.
 	Scheme = "Signature"
 	// MaxSkew is the accepted difference between ts and the server clock.
 	MaxSkew = 60 * time.Second
 
-	version     = "credentials-sig-v1"
+	version     = "rvault-sig-v1"
 	minNonceLen = 16
 	maxNonceLen = 128
 	maxHeader   = 4096

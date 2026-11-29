@@ -1,4 +1,4 @@
-# credentials
+# rvault
 
 A credentials vault: an HTTP JSON API and an admin interface backed by an
 encrypted SQLite database.
@@ -11,11 +11,11 @@ encrypted SQLite database.
   keys supported); the admin interface requires a sign-in.
 - Loopback only by default; can be exposed over HTTPS or behind a reverse
   proxy.
-- Two Debian packages: `credentials` (server) and `credentials-client`
-  (command line client, can be installed alone on any machine).
+- Two Debian packages: `rvault-server` (the `rvaultd` server) and `rvault`
+  (the command line client, can be installed alone on any machine).
 
 ```console
-$ credentials-client get 1
+$ rvault get 1
 {
   "id": 1,
   "name": "MyWebService",
@@ -30,8 +30,8 @@ $ credentials-client get 1
 ## Quick start
 
 ```sh
-make build                    # builds ./credentials (server) and ./credentials-client
-./credentials                 # prompts for the passphrase (confirmed on first run)
+make build                    # builds ./rvaultd (server) and ./rvault (client)
+./rvaultd                     # prompts for the passphrase (confirmed on first run)
 ```
 
 The API listens on <http://localhost:12345> and the admin interface on a
@@ -42,7 +42,7 @@ separate listener, <http://localhost:12346/admin>.
 | `-config` | none | TOML configuration file (see below) |
 | `-addr` | `127.0.0.1:12345` | API listen address |
 | `-admin-addr` | `127.0.0.1:12346` | admin interface listen address, `""` to disable |
-| `-db` | `$XDG_DATA_HOME/credentials/credentials.db` (`~/.local/share/...`) | database path |
+| `-db` | `$XDG_DATA_HOME/rvault/rvault.db` (`~/.local/share/...`) | database path |
 | `-version` | | print the version |
 
 Precedence: flags > config file > defaults.
@@ -52,12 +52,12 @@ Precedence: flags > config file > defaults.
 ```toml
 addr = "127.0.0.1:12345"         # API
 admin_addr = "127.0.0.1:12346"   # admin interface; "" disables it
-db = "/var/lib/credentials/credentials.db"
+db = "/var/lib/rvault/rvault.db"
 
 tls = "off"                      # off | on | proxy
 # tls = "on": served over HTTPS (TLS 1.3 only). Each path is a PEM file, or
 # "credential:NAME" for a systemd credential ($CREDENTIALS_DIRECTORY/NAME).
-tls_cert = "/etc/credentials/tls.crt"
+tls_cert = "/etc/rvault/tls.crt"
 tls_key = "credential:tls.key"
 # tls = "proxy": plain HTTP behind a TLS-terminating reverse proxy; only
 # these proxies may set X-Forwarded-For.
@@ -70,7 +70,7 @@ With `tls = "off"`, both listeners must be on loopback addresses. The
 certificate is loaded at start-up: restart the service after a renewal.
 
 The passphrase is read from, in order: the systemd credential `passphrase`
-(`$CREDENTIALS_DIRECTORY/passphrase`), the `CREDENTIALS_PASSPHRASE` environment
+(`$CREDENTIALS_DIRECTORY/passphrase`), the `RVAULT_PASSPHRASE` environment
 variable, or an interactive prompt. New passphrases must be at least 12
 characters long.
 
@@ -90,8 +90,8 @@ password; saving signs out every other session.
   15 minutes. More than 30 failures within a minute, from any client, lock
   every sign-in for a minute.
 - Forgot the admin password? With the Debian package, run
-  `sudo credentials-admin-reset`; otherwise stop the server and run
-  `credentials admin-reset` (it asks for the database passphrase). The next
+  `sudo rvault-admin-reset`; otherwise stop the server and run
+  `rvaultd admin-reset` (it asks for the database passphrase). The next
   sign-in is again `admin` + database passphrase.
 
 ## API
@@ -124,37 +124,37 @@ content ≤ 1 MiB.
 ### Client
 
 ```sh
-ssh-keygen -t ed25519 -f ~/.ssh/credentials_api   # then add the .pub on the admin "API keys" page
+ssh-keygen -t ed25519 -f ~/.ssh/rvault_api   # then add the .pub on the admin "API keys" page
 
-credentials-client list
-credentials-client raw MyWebService > config.json
-credentials-client get 3
-credentials-client create -name api-token -format txt -file token.txt   # or from stdin
-credentials-client create -name my-app -file values.yml                 # format from the extension: yaml
-credentials-client update api-token -description "CI token"             # only the given fields
-credentials-client delete api-token
+rvault list
+rvault raw MyWebService > config.json
+rvault get 3
+rvault create -name api-token -format txt -file token.txt   # or from stdin
+rvault create -name my-app -file values.yml                 # format from the extension: yaml
+rvault update api-token -description "CI token"             # only the given fields
+rvault delete api-token
 ```
 
-`credentials-client` is the client alone (no server, no SQLite), packaged as
-`credentials-client`; on the server, `credentials client ...` is the same
-command. An all-digit reference is an id, anything else a name.
+`rvault` is the client alone (no server, no SQLite), in the `rvault` package;
+the server package depends on it. An all-digit reference is an id, anything
+else a name.
 
 The server URL defaults to `http://localhost:12345`; on another machine, give
 it on the command line or in the environment:
 
 ```sh
-credentials-client -url https://vault.example list
-CREDENTIALS_URL=https://vault.example credentials-client list
+rvault -url https://vault.example list
+RVAULT_URL=https://vault.example rvault list
 ```
 
 Each setting is taken from, in order: the option (`-url`, `-key`, `-ca`), the
-environment (`CREDENTIALS_URL`, `CREDENTIALS_KEY`, `CREDENTIALS_CA`), the
-configuration file `~/.config/credentials/client.toml` (or `-config`), then the
+environment (`RVAULT_URL`, `RVAULT_KEY`, `RVAULT_CA`), the
+configuration file `~/.config/rvault/client.toml` (or `-config`), then the
 default:
 
 ```toml
 url = "https://vault.example"     # default http://localhost:12345
-key = "~/.ssh/credentials_api"
+key = "~/.ssh/rvault_api"
 ca = "/etc/ssl/my-ca.pem"         # optional extra CA
 ```
 
@@ -163,12 +163,12 @@ leaves it; FIDO keys work this way, with a touch per request); otherwise
 the key file is read, asking for its passphrase if needed. The client
 refuses plain HTTP to a non-loopback host and never follows redirects.
 
-Without the binary, [`contrib/credentials-curl`](contrib/credentials-curl)
+Without the binary, [`contrib/rvault-curl`](contrib/rvault-curl)
 does the same with `curl`, `openssl` and `ssh-keygen`:
 
 ```sh
-CREDENTIALS_KEY=~/.ssh/credentials_api contrib/credentials-curl GET /by-name/MyWebService/raw
-contrib/credentials-curl POST /credentials '{"name":"t","format":"txt","credentials":"tok"}'
+RVAULT_KEY=~/.ssh/rvault_api contrib/rvault-curl GET /by-name/MyWebService/raw
+contrib/rvault-curl POST /credentials '{"name":"t","format":"txt","credentials":"tok"}'
 ```
 
 ### Signing requests
@@ -177,7 +177,7 @@ The client signs, with its SSH private key, the following lines joined by
 `\n` (no trailing newline):
 
 ```
-credentials-sig-v1
+rvault-sig-v1
 <METHOD>                      e.g. GET
 <path and query, as sent>     e.g. /by-name/db/raw
 <host, lowercase, no port>    e.g. localhost
@@ -188,7 +188,7 @@ sha-256=:<base64 SHA-256 of the body>:    (of the empty string for GET/DELETE)
 ```
 
 The signature is an SSHSIG signature (`ssh-keygen -Y sign`) with the
-namespace `credentials-api`, sent in base64 (without the armor lines):
+namespace `rvault-api`, sent in base64 (without the armor lines):
 
 ```
 Authorization: Signature keyid="SHA256:...", ts="1764331200", nonce="...", sig="U1NIU0lH..."
@@ -202,8 +202,8 @@ named by `keyid`.
 ## Changing the passphrase
 
 ```sh
-credentials rekey                           # default database, or -db / -config
-printf '%s\n%s\n' "$OLD" "$NEW" | credentials rekey -stdin
+rvaultd rekey                               # default database, or -db / -config
+printf '%s\n%s\n' "$OLD" "$NEW" | rvaultd rekey -stdin
 ```
 
 Every credential is re-encrypted with a new salt in a single transaction: on
@@ -215,34 +215,33 @@ file (`secure_delete`, WAL truncated).
 
 ```sh
 make deb                  # version from the latest git tag; runs the tests, then builds
-                          # dist/credentials_<version>_<arch>.deb         (server)
-                          # dist/credentials-client_<version>_<arch>.deb  (client)
+                          # dist/rvault-server_<version>_<arch>.deb  (server)
+                          # dist/rvault_<version>_<arch>.deb         (client)
 make install              # builds, then installs both with apt
 make install-client       # builds, then installs the client only
 ```
 
-The `credentials` package (server) depends on `credentials-client`, so the
-administrators of the server always have the command line client.
-`credentials-client` depends on nothing and installs no service: install it
+The `rvault-server` package depends on `rvault`, so the administrators of
+the server always have the command line client. `rvault` depends on nothing and installs no service: install it
 alone on the machines that only read credentials, then point it at the server
-with `-url` or `CREDENTIALS_URL` (see [Client](#client)):
+with `-url` or `RVAULT_URL` (see [Client](#client)):
 
 ```sh
-sudo apt install ./credentials-client_<version>_<arch>.deb
+sudo apt install ./rvault_<version>_<arch>.deb
 ```
 
-- **Install**: creates the `credentials` system user and `/var/lib/credentials`
+- **Install**: creates the `rvault` system user and `/var/lib/rvault`
   (0700), asks for the passphrase (debconf), then enables and starts
-  `credentials.service` at boot.
+  `rvaultd.service` at boot.
 - **Upgrade**: build a higher version and `apt install` it again; the service
   restarts with the new binary, the configuration and passphrase are kept.
-- **Configuration**: `/etc/credentials/config.toml` (see above; owned by
-  `root:credentials`, mode 0640), then `sudo systemctl restart credentials`.
-- **Commands**: `credentials-passphrase` (see below), `credentials-admin-reset`,
-  `credentials-client`; the shell client is in
-  `/usr/share/doc/credentials-client/examples/credentials-curl`.
-- **Logs**: `journalctl -u credentials -f`
-- **Removal**: `sudo apt remove credentials` (the server; `credentials-client`
+- **Configuration**: `/etc/rvault/config.toml` (see above; owned by
+  `root:rvault`, mode 0640), then `sudo systemctl restart rvaultd`.
+- **Commands**: `rvault-passphrase` (see below), `rvault-admin-reset`,
+  `rvault`; the shell client is in
+  `/usr/share/doc/rvault/examples/rvault-curl`.
+- **Logs**: `journalctl -u rvaultd -f`
+- **Removal**: `sudo apt remove rvault-server` (the server; `rvault`
   stays until removed too); `apt purge` also deletes the
   configuration and the encrypted passphrase. The database in
   `/var/lib/credentials` is **never** deleted automatically.
@@ -251,7 +250,7 @@ sudo apt install ./credentials-client_<version>_<arch>.deb
 
 The service must start unattended, so the passphrase has to be available on
 the machine, but never in clear text. It is encrypted with `systemd-creds` in
-`/etc/credentials/passphrase.cred`, using the **TPM2** chip and the host key
+`/etc/rvault/passphrase.cred`, using the **TPM2** chip and the host key
 (`/var/lib/systemd/credential.secret`, readable by root only). At start-up,
 systemd decrypts it and hands it to the service alone.
 
@@ -260,27 +259,43 @@ As a result, a copy of the database, the configuration and the `.cred` file
 your password manager: it is what lets you restore the database elsewhere.
 
 ```sh
-sudo credentials-passphrase           # set the passphrase (if skipped at install time,
+sudo rvault-passphrase           # set the passphrase (if skipped at install time,
                                       # after a motherboard change or a TPM reset)
-sudo credentials-passphrase --change  # change it: stops the service, re-encrypts the
+sudo rvault-passphrase --change  # change it: stops the service, re-encrypts the
                                       # database, updates the .cred file, restarts
 ```
 
-### Upgrading from 0.2.x
+### Migrating from the credentials packages
 
-Version 0.3.0 secures the API and the admin interface; scripts must be
-updated:
+Up to 0.5.0 the project was named `credentials` (packages `credentials` and
+`credentials-client`, service `credentials`, data in `/var/lib/credentials`).
+The `rvault` packages do not take over that data automatically; on the
+server, as root:
 
-1. The admin interface moved to <http://localhost:12346/admin>. Sign in with
-   `admin` and the database passphrase, then choose an admin password.
-2. Create a key (`ssh-keygen -t ed25519 -f ~/.ssh/credentials_api`) and add
-   its `.pub` on the **API keys** page.
-3. Replace `curl localhost:12345/...` with `credentials-client ...` (or
-   `credentials-curl`): unsigned requests now get `401`.
+```sh
+systemctl disable --now credentials                # stop the old service
+apt install ./rvault-server_<version>_<arch>.deb ./rvault_<version>_<arch>.deb
+                                                   # leave the passphrase empty
+install -o rvault -g rvault -m 0600 /var/lib/credentials/credentials.db /var/lib/rvault/rvault.db
+install -m 0600 /etc/credentials/passphrase.cred /etc/rvault/passphrase.cred
+editor /etc/rvault/config.toml                     # copy your settings from
+                                                   # /etc/credentials/config.toml (keep the new db path)
+systemctl enable --now rvaultd
+rvault -key ~/.ssh/credentials_api list            # check
+apt purge credentials credentials-client           # the old database is kept
+```
 
-The database is upgraded in place on first start (new tables only). Older
-versions can still read the credentials, but should not be used to change
-the passphrase: they would not re-encrypt the admin account and API keys.
+If `/var/lib/credentials/credentials.db-wal` exists after the old service has
+stopped, copy it too, as `/var/lib/rvault/rvault.db-wal`. The database keeps
+its credentials, admin account and API keys. Once everything works, delete
+`/var/lib/credentials` and, if you wish, the old `credentials` system user.
+
+The request signature changed (namespace `rvault-api`), so old clients no
+longer work: install `rvault` on the client machines, rename the
+`CREDENTIALS_URL`, `CREDENTIALS_KEY`, `CREDENTIALS_CA` and
+`CREDENTIALS_PASSPHRASE` variables to `RVAULT_...`, move
+`~/.config/credentials/` to `~/.config/rvault/`, and replace
+`credentials-curl` with `rvault-curl`. The SSH keys themselves do not change.
 
 ## Exposing the server
 
@@ -293,7 +308,7 @@ to administer remotely) and choose one of:
 ```toml
 addr = "0.0.0.0:12345"
 tls = "on"
-tls_cert = "/etc/credentials/tls.crt"
+tls_cert = "/etc/rvault/tls.crt"
 tls_key = "credential:tls.key"
 allowed_hosts = ["vault.example"]
 ```
@@ -326,15 +341,15 @@ unchanged (the port may differ). A path prefix (`/vault/...`) is not
 supported.
 
 The systemd unit only allows loopback traffic. Open it, and hand the TLS key
-to the service, with a drop-in (`sudo systemctl edit credentials`):
+to the service, with a drop-in (`sudo systemctl edit rvaultd`):
 
 ```ini
 [Service]
 IPAddressAllow=192.168.1.0/24
-LoadCredential=tls.key:/etc/credentials/tls.key
+LoadCredential=tls.key:/etc/rvault/tls.key
 ```
 
-Keep `/etc/credentials/tls.key` owned by root, mode 0600: systemd reads it
+Keep `/etc/rvault/tls.key` owned by root, mode 0600: systemd reads it
 and gives the service a private copy. Restart the service after a
 certificate renewal.
 
@@ -375,18 +390,17 @@ make check        # gofmt, go vet, tests with the race detector
 Layout:
 
 ```
-cmd/credentials/   server binary: server, client, rekey and admin-reset commands
-cmd/credentials-client/
-                   client binary (client only, no server packages)
+cmd/rvaultd/       server binary: server, rekey and admin-reset commands
+cmd/rvault/        client binary (client only, no server packages)
 internal/apisig/   request signing protocol (shared by server and client)
 internal/client/   API client: signing with ssh-agent or a key file
-internal/clientcli/ command line client, shared by both binaries
+internal/clientcli/ command line client (the rvault command)
 internal/config/   flags + TOML configuration
 internal/server/   HTTP API, admin interface, sessions, security middleware
 internal/sshkey/   OpenSSH public keys and SSHSIG signatures
 internal/store/    SQLite storage, migrations, admin account, API keys
 internal/vault/    Argon2id + AES-256-GCM, password hashing
-contrib/           credentials-curl: signed requests with curl + ssh-keygen
+contrib/           rvault-curl: signed requests with curl + ssh-keygen
 packaging/         .deb build script, systemd unit, maintainer scripts
 ```
 

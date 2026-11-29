@@ -21,9 +21,9 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
 
-	"github.com/RaoH37/credentials/internal/server"
-	"github.com/RaoH37/credentials/internal/store"
-	"github.com/RaoH37/credentials/internal/vault"
+	"github.com/RaoH37/rvault/internal/server"
+	"github.com/RaoH37/rvault/internal/store"
+	"github.com/RaoH37/rvault/internal/vault"
 )
 
 func newEd25519(t *testing.T) (ed25519.PrivateKey, ssh.Signer) {
@@ -353,7 +353,7 @@ func TestAgentSignerSkipsUnsupportedKeys(t *testing.T) {
 func TestLoadConfig(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	for _, env := range []string{"CREDENTIALS_URL", "CREDENTIALS_KEY", "CREDENTIALS_CA"} {
+	for _, env := range []string{"RVAULT_URL", "RVAULT_KEY", "RVAULT_CA"} {
 		t.Setenv(env, "")
 	}
 	cfg, err := LoadConfig(filepath.Join(home, "missing.toml"), false)
@@ -372,7 +372,7 @@ func TestLoadConfig(t *testing.T) {
 	if err != nil || cfg.URL != "https://vault.example" || cfg.Key != filepath.Join(home, ".ssh", "api") {
 		t.Fatalf("file: %+v %v", cfg, err)
 	}
-	t.Setenv("CREDENTIALS_URL", "https://other.example")
+	t.Setenv("RVAULT_URL", "https://other.example")
 	if cfg, _ := LoadConfig(path, true); cfg.URL != "https://other.example" {
 		t.Fatalf("environment does not override the file: %+v", cfg)
 	}

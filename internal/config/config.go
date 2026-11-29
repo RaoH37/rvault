@@ -67,7 +67,7 @@ func Flags(fs *flag.FlagSet) func() (Config, error) {
 	path := fs.String("config", "", "TOML configuration `file`")
 	addr := fs.String("addr", "", "API listen `address` (default "+DefaultAddr+")")
 	adminAddr := fs.String("admin-addr", "", "admin interface listen `address`, empty to disable (default "+DefaultAdminAddr+")")
-	db := fs.String("db", "", "SQLite database `path` (default $XDG_DATA_HOME/credentials/credentials.db)")
+	db := fs.String("db", "", "SQLite database `path` (default $XDG_DATA_HOME/rvault/rvault.db)")
 	return func() (Config, error) {
 		cfg := Config{Addr: DefaultAddr, AdminAddr: DefaultAdminAddr, TLS: TLSOff}
 		if *path != "" {
@@ -115,7 +115,7 @@ func LoadFile(path string, cfg *Config) error {
 }
 
 // Validate checks the configuration. It does not access the file system:
-// tools such as "credentials rekey" share the configuration file but run
+// tools such as "rvaultd rekey" share the configuration file but run
 // outside the service, where systemd credentials are not available.
 func (c Config) Validate() error {
 	if c.DB == "" {
@@ -249,7 +249,7 @@ func validHostName(h string) bool {
 }
 
 // DefaultDBPath follows the XDG Base Directory specification:
-// $XDG_DATA_HOME/credentials/credentials.db, or ~/.local/share/... when
+// $XDG_DATA_HOME/rvault/rvault.db, or ~/.local/share/... when
 // XDG_DATA_HOME is unset. This keeps the database out of any source tree.
 func DefaultDBPath() (string, error) {
 	dir := os.Getenv("XDG_DATA_HOME")
@@ -260,7 +260,7 @@ func DefaultDBPath() (string, error) {
 		}
 		dir = filepath.Join(home, ".local", "share")
 	}
-	return filepath.Join(dir, "credentials", "credentials.db"), nil
+	return filepath.Join(dir, "rvault", "rvault.db"), nil
 }
 
 func checkListenAddr(name, addr string) error {

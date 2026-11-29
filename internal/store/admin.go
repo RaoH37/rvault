@@ -12,7 +12,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/RaoH37/credentials/internal/vault"
+	"github.com/RaoH37/rvault/internal/vault"
 )
 
 // Admin account limits.

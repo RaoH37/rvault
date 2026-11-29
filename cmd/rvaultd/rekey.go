@@ -12,11 +12,11 @@ import (
 
 	"golang.org/x/term"
 
-	"github.com/RaoH37/credentials/internal/config"
-	"github.com/RaoH37/credentials/internal/store"
+	"github.com/RaoH37/rvault/internal/config"
+	"github.com/RaoH37/rvault/internal/store"
 )
 
-// runRekey implements "credentials rekey": it re-encrypts the database with a
+// runRekey implements "rvaultd rekey": it re-encrypts the database with a
 // new passphrase.
 func runRekey(ctx context.Context, args []string, stderr io.Writer) error {
 	fs := flag.NewFlagSet("rekey", flag.ContinueOnError)
@@ -24,10 +24,10 @@ func runRekey(ctx context.Context, args []string, stderr io.Writer) error {
 	resolve := config.Flags(fs)
 	fromStdin := fs.Bool("stdin", false, "read the current then the new passphrase from stdin, one per line")
 	fs.Usage = func() {
-		fmt.Fprint(fs.Output(), "Usage: credentials rekey [options]\n\n"+
+		fmt.Fprint(fs.Output(), "Usage: rvaultd rekey [options]\n\n"+
 			"Re-encrypts every credential with a new passphrase.\n"+
 			"The server must be stopped while the command runs.\n"+
-			"With the .deb package, use instead: sudo credentials-passphrase --change\n\n"+
+			"With the .deb package, use instead: sudo rvault-passphrase --change\n\n"+
 			"Options:\n")
 		fs.PrintDefaults()
 	}

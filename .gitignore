@@ -1,6 +1,6 @@
 # binaries
-/credentials
-/credentials-client
+/rvaultd
+/rvault
 
 # databases (contain encrypted credentials)
 *.db

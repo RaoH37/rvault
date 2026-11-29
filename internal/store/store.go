@@ -21,7 +21,7 @@ import (
 	"modernc.org/sqlite" // pure-Go SQLite driver, no CGO
 	sqlite3 "modernc.org/sqlite/lib"
 
-	"github.com/RaoH37/credentials/internal/vault"
+	"github.com/RaoH37/rvault/internal/vault"
 )
 
 // Limits on credential fields.

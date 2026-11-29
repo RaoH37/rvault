@@ -49,7 +49,7 @@ func TestPrecedence(t *testing.T) {
 		t.Fatal(err)
 	}
 	if cfg.Addr != DefaultAddr || cfg.AdminAddr != DefaultAdminAddr || cfg.TLS != TLSOff ||
-		cfg.DB != filepath.Join(dir, "credentials", "credentials.db") {
+		cfg.DB != filepath.Join(dir, "rvault", "rvault.db") {
 		t.Fatalf("defaults: %+v", cfg)
 	}
 
@@ -152,8 +152,8 @@ func TestResolvePath(t *testing.T) {
 	if _, err := ResolvePath("credential:tls.key"); err == nil {
 		t.Fatal("expected an error without $CREDENTIALS_DIRECTORY")
 	}
-	t.Setenv("CREDENTIALS_DIRECTORY", "/run/credentials/credentials.service")
-	if p, err := ResolvePath("credential:tls.key"); err != nil || p != "/run/credentials/credentials.service/tls.key" {
+	t.Setenv("CREDENTIALS_DIRECTORY", "/run/credentials/rvaultd.service")
+	if p, err := ResolvePath("credential:tls.key"); err != nil || p != "/run/credentials/rvaultd.service/tls.key" {
 		t.Fatalf("credential path: %q %v", p, err)
 	}
 }

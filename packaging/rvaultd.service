@@ -1,20 +1,20 @@
 [Unit]
-Description=Local credentials vault (HTTP API + admin)
-Documentation=file:///usr/share/doc/credentials/README.md
+Description=rvault credentials vault (HTTP API + admin)
+Documentation=file:///usr/share/doc/rvault-server/README.md
 After=network.target
-# Without an encrypted passphrase the service does not start: sudo credentials-passphrase
-ConditionPathExists=/etc/credentials/passphrase.cred
+# Without an encrypted passphrase the service does not start: sudo rvault-passphrase
+ConditionPathExists=/etc/rvault/passphrase.cred
 
 [Service]
 Type=simple
-User=credentials
-Group=credentials
-ExecStart=/usr/bin/credentials -config /etc/credentials/config.toml
+User=rvault
+Group=rvault
+ExecStart=/usr/bin/rvaultd -config /etc/rvault/config.toml
 # systemd decrypts the passphrase at start-up and exposes it to this service
 # only, in $CREDENTIALS_DIRECTORY/passphrase (non-swappable memory, not
 # readable by other users).
-LoadCredentialEncrypted=passphrase:/etc/credentials/passphrase.cred
-StateDirectory=credentials
+LoadCredentialEncrypted=passphrase:/etc/rvault/passphrase.cred
+StateDirectory=rvault
 StateDirectoryMode=0700
 UMask=0077
 Restart=on-failure
@@ -44,11 +44,11 @@ SystemCallFilter=@system-service
 SystemCallErrorNumber=EPERM
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 # Network: loopback only. To expose the server (with tls = "on" or "proxy"
-# in config.toml), add a drop-in with "sudo systemctl edit credentials":
+# in config.toml), add a drop-in with "sudo systemctl edit rvaultd":
 #   [Service]
 #   IPAddressAllow=192.168.1.0/24      (or: any)
 # and, for a TLS private key kept out of the service's reach:
-#   LoadCredential=tls.key:/etc/credentials/tls.key
+#   LoadCredential=tls.key:/etc/rvault/tls.key
 # with tls_key = "credential:tls.key" in config.toml.
 IPAddressDeny=any
 IPAddressAllow=localhost

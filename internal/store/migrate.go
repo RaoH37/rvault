@@ -17,7 +17,7 @@ const metaSchemaVersion = "schema_version"
 
 // ErrNewerSchema is returned when the database was written by a newer
 // version of the program.
-var ErrNewerSchema = errors.New("database was created by a newer version of credentials")
+var ErrNewerSchema = errors.New("database was created by a newer version of rvault")
 
 // migrations[i] upgrades the schema from version i+1 to i+2. Each runs in
 // the same transaction as the version bump. Existing tables are never

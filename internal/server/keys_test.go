@@ -12,7 +12,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/RaoH37/credentials/internal/store"
+	"github.com/RaoH37/rvault/internal/store"
 )
 
 func testKeyLine(t *testing.T, comment string) (line, fingerprint string) {

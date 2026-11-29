@@ -16,10 +16,10 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/RaoH37/credentials/internal/client"
-	"github.com/RaoH37/credentials/internal/server"
-	"github.com/RaoH37/credentials/internal/store"
-	"github.com/RaoH37/credentials/internal/vault"
+	"github.com/RaoH37/rvault/internal/client"
+	"github.com/RaoH37/rvault/internal/server"
+	"github.com/RaoH37/rvault/internal/store"
+	"github.com/RaoH37/rvault/internal/vault"
 )
 
 // The client must not import the store (and SQLite) just for this limit.
@@ -31,7 +31,7 @@ func TestMaxContentSize(t *testing.T) {
 
 func TestVersion(t *testing.T) {
 	var out bytes.Buffer
-	if err := Run(context.Background(), "credentials-client", "1.2.3", []string{"-version"}, &out, io.Discard); err != nil || out.String() != "1.2.3\n" {
+	if err := Run(context.Background(), "rvault", "1.2.3", []string{"-version"}, &out, io.Discard); err != nil || out.String() != "1.2.3\n" {
 		t.Fatalf("-version: %q %v", out.String(), err)
 	}
 }
@@ -40,7 +40,7 @@ func TestClientCommand(t *testing.T) {
 	ctx := context.Background()
 	t.Setenv("SSH_AUTH_SOCK", "")
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	for _, env := range []string{"CREDENTIALS_URL", "CREDENTIALS_KEY", "CREDENTIALS_CA"} {
+	for _, env := range []string{"RVAULT_URL", "RVAULT_KEY", "RVAULT_CA"} {
 		t.Setenv(env, "")
 	}
 
@@ -82,7 +82,7 @@ func TestClientCommand(t *testing.T) {
 
 	run := func(args ...string) (string, string, error) {
 		var out, errOut bytes.Buffer
-		err := Run(ctx, "credentials-client", "", append([]string{"-url", srv.URL, "-key", keyPath}, args...), &out, &errOut)
+		err := Run(ctx, "rvault", "", append([]string{"-url", srv.URL, "-key", keyPath}, args...), &out, &errOut)
 		return out.String(), errOut.String(), err
 	}
 

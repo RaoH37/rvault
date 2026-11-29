@@ -12,7 +12,7 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
 
-	"github.com/RaoH37/credentials/internal/sshkey"
+	"github.com/RaoH37/rvault/internal/sshkey"
 )
 
 // PromptFunc asks the user for the passphrase of an encrypted key file.
@@ -58,7 +58,7 @@ func LoadSigner(keyPath string, prompt PromptFunc) (ssh.Signer, io.Closer, error
 		}
 	}
 	if keyPath == "" {
-		return nil, nil, errors.New("no key: set -key (or CREDENTIALS_KEY, or key in the client configuration), or load the key in ssh-agent")
+		return nil, nil, errors.New("no key: set -key (or RVAULT_KEY, or key in the client configuration), or load the key in ssh-agent")
 	}
 	s, err := fileSigner(strings.TrimSuffix(keyPath, ".pub"), prompt)
 	if err != nil {

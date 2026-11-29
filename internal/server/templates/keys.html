@@ -40,7 +40,7 @@
     </div>
     <label for="public_key">Public key <span class="muted">(one line: ssh-ed25519 or sk-ssh-ed25519@openssh.com)</span></label>
     <textarea id="public_key" name="public_key" spellcheck="false" autocomplete="off" style="min-height:90px" placeholder="ssh-ed25519 AAAA... user@host" required>{{.KeyForm.PublicKey}}</textarea>
-    <p class="muted">Generate one with: <code>ssh-keygen -t ed25519 -f ~/.ssh/credentials_api</code>, then paste the content of <code>~/.ssh/credentials_api.pub</code>.</p>
+    <p class="muted">Generate one with: <code>ssh-keygen -t ed25519 -f ~/.ssh/rvault_api</code>, then paste the content of <code>~/.ssh/rvault_api.pub</code>.</p>
     <div class="actions"><button class="btn primary" type="submit">Add key</button></div>
   </form>
 </div>

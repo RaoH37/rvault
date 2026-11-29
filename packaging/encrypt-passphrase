@@ -13,7 +13,7 @@ else
 	set -- --with-key=host
 fi
 # Create the directory only if missing, and never tighten an existing one:
-# the service user must be able to traverse /etc/credentials to read
+# the service user must be able to traverse /etc/rvault to read
 # config.toml. The .cred file itself is protected by its own 0600 mode.
 dir=$(dirname "$out")
 [ -d "$dir" ] || install -d -m 0755 "$dir"

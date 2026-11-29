@@ -1,14 +1,14 @@
-// Command credentials-client calls the API of a credentials server, signing
-// each request with an SSH key. It is the client only: it does not contain
-// the server, nor its SQLite dependency.
+// Command rvault is the command line client of rvault: it calls the API of
+// an rvault server (rvaultd), signing each request with an SSH key. It does
+// not contain the server, nor its SQLite dependency.
 //
 // Usage:
 //
-//	credentials-client [-url URL] [-key file] [-ca file] [-config file] <command> [arguments]
-//	credentials-client -version
+//	rvault [-url URL] [-key file] [-ca file] [-config file] <command> [arguments]
+//	rvault -version
 //
-// The server URL comes from -url, else $CREDENTIALS_URL, else the client
-// configuration file, else http://localhost:12345. See: credentials-client -h.
+// The server URL comes from -url, else $RVAULT_URL, else the client
+// configuration file, else http://localhost:12345. See: rvault -h.
 package main
 
 import (
@@ -21,7 +21,7 @@ import (
 	"runtime/debug"
 	"syscall"
 
-	"github.com/RaoH37/credentials/internal/clientcli"
+	"github.com/RaoH37/rvault/internal/clientcli"
 )
 
 // version is set at build time: -ldflags "-X main.version=1.2.3".
@@ -29,11 +29,11 @@ var version = ""
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	err := clientcli.Run(ctx, "credentials-client", buildVersion(), os.Args[1:], os.Stdout, os.Stderr)
+	err := clientcli.Run(ctx, "rvault", buildVersion(), os.Args[1:], os.Stdout, os.Stderr)
 	stop()
 	if err != nil {
 		if !errors.Is(err, flag.ErrHelp) {
-			fmt.Fprintln(os.Stderr, "credentials-client:", err)
+			fmt.Fprintln(os.Stderr, "rvault:", err)
 		}
 		os.Exit(1)
 	}

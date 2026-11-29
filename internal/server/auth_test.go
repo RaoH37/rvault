@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/RaoH37/credentials/internal/store"
+	"github.com/RaoH37/rvault/internal/store"
 )
 
 func doFrom(t *testing.T, h http.Handler, remote string, form url.Values) *httptest.ResponseRecorder {

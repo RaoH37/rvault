@@ -1,20 +1,20 @@
 #!/bin/bash
-# Manages the passphrase of the credentials service.
+# Manages the passphrase of the rvault service.
 #
-#   sudo credentials-passphrase           set the passphrase used by the service
+#   sudo rvault-passphrase           set the passphrase used by the service
 #                                         (the one the database was created
 #                                         with, or the one for a new database)
-#   sudo credentials-passphrase --change  change the passphrase: re-encrypt the
+#   sudo rvault-passphrase --change  change the passphrase: re-encrypt the
 #                                         database, then update the service
 #
 # The passphrase is encrypted by systemd-creds (TPM2 when available + host
 # key): the .cred file is useless on another machine.
 set -euo pipefail
 
-CRED=/etc/credentials/passphrase.cred
-CONFIG=/etc/credentials/config.toml
-DB=/var/lib/credentials/credentials.db
-SERVICE=credentials.service
+CRED=/etc/rvault/passphrase.cred
+CONFIG=/etc/rvault/config.toml
+DB=/var/lib/rvault/rvault.db
+SERVICE=rvaultd.service
 MIN_LEN=12
 
 usage() { sed -n '4,10s/^# \{0,1\}//p' "$0"; }
@@ -62,7 +62,7 @@ start_service() {
 	have_systemd || return 0
 	systemctl enable --quiet "$SERVICE"
 	if systemctl restart "$SERVICE" && sleep 2 && systemctl is-active --quiet "$SERVICE"; then
-		echo "credentials service started."
+		echo "rvault service started."
 	else
 		echo "The service did not start:" >&2
 		journalctl -u "$SERVICE" -n 5 --no-pager >&2 || true
@@ -85,7 +85,7 @@ if [[ $MODE == change ]]; then
 	# Re-encrypt the database as the service user (owner of the files).
 	# Passphrases go through stdin: they never appear in ps.
 	if ! printf '%s\n%s\n' "$OLD" "$NEW" |
-		runuser -u credentials -- /usr/bin/credentials rekey -config "$CONFIG" -stdin; then
+		runuser -u rvault -- /usr/bin/rvaultd rekey -config "$CONFIG" -stdin; then
 		unset OLD NEW
 		echo "Failed: the database and the service passphrase are unchanged." >&2
 		if [[ $was_active == yes ]]; then systemctl start "$SERVICE"; fi
@@ -103,7 +103,7 @@ else
 	ask_new "Passphrase: "
 fi
 
-printf '%s' "$NEW" | /usr/lib/credentials/encrypt-passphrase "$CRED"
+printf '%s' "$NEW" | /usr/lib/rvault/encrypt-passphrase "$CRED"
 unset NEW
 echo "Passphrase encrypted in $CRED."
 start_service

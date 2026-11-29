@@ -1,4 +1,4 @@
-module github.com/RaoH37/credentials
+module github.com/RaoH37/rvault
 
 go 1.27.1
 
