@@ -1,5 +1,16 @@
-// Package client is a Go client for the rvault API: it signs every
-// request with an SSH key (see package apisig).
+// Package client is the Go client library of rvault: it reads the
+// credentials stored on an rvault server, signing every request with an SSH
+// key (ssh-agent or key file). The protocol is described in spec/PROTOCOL.md.
+//
+// Typical use, with the same configuration as the rvault command (RVAULT_URL,
+// RVAULT_KEY, RVAULT_CA, ~/.config/rvault/client.toml):
+//
+//	cfg, err := client.LoadConfig(client.DefaultConfigPath(), false)
+//	if err != nil { ... }
+//	c, err := client.NewFromConfig(cfg, client.Options{})
+//	if err != nil { ... }
+//	defer c.Close()
+//	secret, err := c.Raw(ctx, "my-service")
 package client
 
 import (
@@ -15,7 +26,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"strconv"
 	"strings"
 	"time"
 
@@ -34,6 +44,7 @@ type Client struct {
 	signer ssh.Signer
 	http   *http.Client
 	now    func() time.Time
+	closer io.Closer // ssh-agent connection opened by NewFromConfig
 }
 
 // Options configures New.
@@ -43,6 +54,39 @@ type Options struct {
 	CAFile string
 	// Timeout bounds each request (default 30 s).
 	Timeout time.Duration
+	// Prompt asks for the passphrase of an encrypted key file, for
+	// NewFromConfig. If nil, such a key must be loaded in ssh-agent.
+	Prompt PromptFunc
+}
+
+// NewFromConfig returns a client for cfg (see LoadConfig): it signs with
+// the key cfg.Key, from ssh-agent when available (see LoadSigner). The
+// client must be closed. cfg.CA, when set, replaces opts.CAFile.
+func NewFromConfig(cfg Config, opts Options) (*Client, error) {
+	signer, closer, err := LoadSigner(cfg.Key, opts.Prompt)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.CA != "" {
+		opts.CAFile = cfg.CA
+	}
+	c, err := New(cfg.URL, signer, opts)
+	if err != nil {
+		closer.Close()
+		return nil, err
+	}
+	c.closer = closer
+	return c, nil
+}
+
+// Close releases the ssh-agent connection opened by NewFromConfig, if any.
+func (c *Client) Close() error {
+	if c.closer == nil {
+		return nil
+	}
+	err := c.closer.Close()
+	c.closer = nil
+	return err
 }
 
 // New returns a client for the server at baseURL (e.g.
@@ -113,7 +157,7 @@ func (e *APIError) Error() string {
 		msg = http.StatusText(e.Status)
 	}
 	if e.Status == http.StatusUnauthorized {
-		return fmt.Sprintf("%d: authentication failed (is the key registered and active, and the clock on time?)", e.Status)
+		return fmt.Sprintf("%d: authentication failed (is the key registered, not revoked nor expired, and the clock on time?)", e.Status)
 	}
 	return fmt.Sprintf("%d: %s", e.Status, msg)
 }
@@ -169,12 +213,49 @@ func (c *Client) Do(ctx context.Context, method, path string, body []byte) ([]by
 }
 
 // CredentialPath returns the API path of a credential designated by its id
-// (all digits) or its name, with suffix appended ("" or "/raw").
+// (all ASCII digits) or its name, with suffix appended ("" or "/raw").
+// Names are percent-encoded byte by byte, except unreserved characters
+// (A-Z a-z 0-9 - . _ ~); the names "." and ".." are fully encoded, since
+// they would otherwise be read as path segments. See spec/PROTOCOL.md.
 func CredentialPath(ref, suffix string) string {
-	if _, err := strconv.ParseInt(ref, 10, 64); err == nil {
+	if isID(ref) {
 		return "/credentials/" + ref + suffix
 	}
-	return "/by-name/" + url.PathEscape(ref) + suffix
+	return "/by-name/" + escapeName(ref) + suffix
+}
+
+func isID(ref string) bool {
+	if ref == "" {
+		return false
+	}
+	for i := 0; i < len(ref); i++ {
+		if ref[i] < '0' || ref[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func escapeName(name string) string {
+	switch name {
+	case ".":
+		return "%2E"
+	case "..":
+		return "%2E%2E"
+	}
+	const hex = "0123456789ABCDEF"
+	var b strings.Builder
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if 'A' <= c && c <= 'Z' || 'a' <= c && c <= 'z' || '0' <= c && c <= '9' || c == '-' || c == '.' || c == '_' || c == '~' {
+			b.WriteByte(c)
+			continue
+		}
+		b.WriteByte('%')
+		b.WriteByte(hex[c>>4])
+		b.WriteByte(hex[c&15])
+	}
+	return b.String()
 }
 
 func isLoopback(host string) bool {

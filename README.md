@@ -175,33 +175,39 @@ RVAULT_KEY=~/.ssh/rvault_api contrib/rvault-curl GET /by-name/MyWebService/raw
 contrib/rvault-curl POST /credentials '{"name":"t","format":"txt","credentials":"tok"}'
 ```
 
-### Signing requests
+### Go library
 
-The client signs, with its SSH private key, the following lines joined by
-`\n` (no trailing newline):
+The package [`github.com/RaoH37/rvault/client`](client) is the client used
+by `rvault`, for Go programs; it reads the same configuration:
 
+```go
+import "github.com/RaoH37/rvault/client"
+
+cfg, err := client.LoadConfig(client.DefaultConfigPath(), false) // + RVAULT_URL, RVAULT_KEY, RVAULT_CA
+if err != nil {
+	return err
+}
+c, err := client.NewFromConfig(cfg, client.Options{})
+if err != nil {
+	return err
+}
+defer c.Close()
+
+secret, err := c.Raw(ctx, "MyWebService") // or c.Get, c.List, c.Create, c.Update, c.Delete
+if errors.Is(err, client.ErrNotFound) {
+	...
+}
 ```
-rvault-sig-v1
-<METHOD>                      e.g. GET
-<path and query, as sent>     e.g. /by-name/db/raw
-<host, lowercase, no port>    e.g. localhost
-<ts>                          Unix time in seconds (±60 s from the server clock)
-<nonce>                       16-128 random characters [A-Za-z0-9_-], never reused
-<keyid>                       SHA256 fingerprint of the key (ssh-keygen -l)
-sha-256=:<base64 SHA-256 of the body>:    (of the empty string for GET/DELETE)
-```
 
-The signature is an SSHSIG signature (`ssh-keygen -Y sign`) with the
-namespace `rvault-api`, sent in base64 (without the armor lines):
+Importing it does not pull the server nor SQLite into the program.
 
-```
-Authorization: Signature keyid="SHA256:...", ts="1764331200", nonce="...", sig="U1NIU0lH..."
-```
+### Protocol and other languages
 
-An optional `Content-Digest` header, if present, must match the body. The
-server rejects a nonce it has already seen, a timestamp outside the window
-or older than its own start, and a signature by any key other than the one
-named by `keyid`.
+[`spec/PROTOCOL.md`](spec/PROTOCOL.md) describes the API and how requests
+are signed (SSHSIG, namespace `rvault-api`), for client libraries in other
+languages; [`spec/test-vectors.json`](spec/test-vectors.json) holds test
+vectors that every implementation should pass (generated and checked by
+`client/spec_test.go`, and against `ssh-keygen`).
 
 ## Changing the passphrase
 
@@ -396,8 +402,8 @@ Layout:
 ```
 cmd/rvaultd/       server binary: server, rekey and admin-reset commands
 cmd/rvault/        client binary (client only, no server packages)
+client/            Go client library (public): signing, configuration, typed API
 internal/apisig/   request signing protocol (shared by server and client)
-internal/client/   API client: signing with ssh-agent or a key file
 internal/clientcli/ command line client (the rvault command)
 internal/config/   flags + TOML configuration
 internal/server/   HTTP API, admin interface, sessions, security middleware
@@ -406,6 +412,7 @@ internal/store/    SQLite storage, migrations, admin account, API keys
 internal/vault/    Argon2id + AES-256-GCM, password hashing
 contrib/           rvault-curl: signed requests with curl + ssh-keygen
 packaging/         .deb build script, systemd unit, maintainer scripts
+spec/              API protocol and test vectors for client libraries
 ```
 
 `internal/store/testdata/legacy.db` is a database created by the first version

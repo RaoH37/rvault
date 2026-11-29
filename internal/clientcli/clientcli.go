@@ -7,18 +7,16 @@ package clientcli
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
-	"strconv"
 
 	"golang.org/x/term"
 
-	"github.com/RaoH37/rvault/internal/client"
+	"github.com/RaoH37/rvault/client"
 )
 
 const usage = `Usage: %[1]s [options] <command> [arguments]
@@ -101,15 +99,11 @@ func Run(ctx context.Context, prog, version string, args []string, stdout, stder
 		cfg.CA = *caFlag
 	}
 
-	signer, closer, err := client.LoadSigner(cfg.Key, promptKeyPassphrase(stderr))
+	c, err := client.NewFromConfig(cfg, client.Options{Prompt: promptKeyPassphrase(stderr)})
 	if err != nil {
 		return err
 	}
-	defer closer.Close()
-	c, err := client.New(cfg.URL, signer, client.Options{CAFile: cfg.CA})
-	if err != nil {
-		return err
-	}
+	defer c.Close()
 	return run(ctx, &cli{c: c, prog: prog, stdout: stdout, stderr: stderr}, cmdArgs)
 }
 
@@ -174,33 +168,6 @@ func raw(ctx context.Context, x *cli, args []string) error {
 	}
 	_, err = x.stdout.Write(data)
 	return err
-}
-
-// credentialBody is the API request body.
-type credentialBody struct {
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	Format      string `json:"format"`
-	Credentials string `json:"credentials"`
-	// Filename lets the server deduce the format from the file extension
-	// when Format is empty; only the base name is sent.
-	Filename string `json:"filename,omitempty"`
-}
-
-// fetch returns the id and current fields of a credential.
-func fetch(ctx context.Context, c *client.Client, ref string) (int64, credentialBody, error) {
-	data, err := c.Do(ctx, "GET", client.CredentialPath(ref, ""), nil)
-	if err != nil {
-		return 0, credentialBody{}, err
-	}
-	var cur struct {
-		ID int64 `json:"id"`
-		credentialBody
-	}
-	if err := json.Unmarshal(data, &cur); err != nil {
-		return 0, credentialBody{}, fmt.Errorf("decode credential: %w", err)
-	}
-	return cur.ID, cur.credentialBody, nil
 }
 
 type fieldFlags struct {
@@ -271,25 +238,15 @@ func create(ctx context.Context, x *cli, args []string) error {
 	if err != nil {
 		return err
 	}
-	in := credentialBody{Name: *f.name, Description: *f.description, Format: *f.format, Credentials: content}
+	in := client.CredentialInput{Name: *f.name, Description: *f.description, Format: *f.format, Content: content}
 	if in.Format == "" && file != "-" {
+		// The server deduces the format from the extension.
 		in.Filename = filepath.Base(file)
 	}
-	body, err := json.Marshal(in)
+	// The result contains the secret: print only its id.
+	created, err := x.c.Create(ctx, in)
 	if err != nil {
 		return err
-	}
-	data, err := x.c.Do(ctx, "POST", "/credentials", body)
-	if err != nil {
-		return err
-	}
-	// The response contains the secret: print only its id.
-	var created struct {
-		ID   int64  `json:"id"`
-		Name string `json:"name"`
-	}
-	if err := json.Unmarshal(data, &created); err != nil {
-		return fmt.Errorf("decode response: %w", err)
 	}
 	fmt.Fprintf(x.stderr, "Created #%d %s\n", created.ID, created.Name)
 	return nil
@@ -311,32 +268,29 @@ func update(ctx context.Context, x *cli, args []string) error {
 	if len(set) == 0 {
 		return errors.New("update: nothing to change (use -name, -description, -format or -file)")
 	}
-	id, cur, err := fetch(ctx, x.c, ref)
+	cur, err := x.c.Get(ctx, ref)
 	if err != nil {
 		return err
 	}
+	in := client.CredentialInput{Name: cur.Name, Description: cur.Description, Format: cur.Format, Content: cur.Content}
 	if set["name"] {
-		cur.Name = *f.name
+		in.Name = *f.name
 	}
 	if set["description"] {
-		cur.Description = *f.description
+		in.Description = *f.description
 	}
 	if set["format"] {
-		cur.Format = *f.format
+		in.Format = *f.format
 	}
 	if set["file"] {
-		if cur.Credentials, err = readContent(*f.file); err != nil {
+		if in.Content, err = readContent(*f.file); err != nil {
 			return err
 		}
 	}
-	body, err := json.Marshal(cur)
-	if err != nil {
+	if _, err := x.c.Update(ctx, cur.ID, in); err != nil {
 		return err
 	}
-	if _, err := x.c.Do(ctx, "PUT", "/credentials/"+strconv.FormatInt(id, 10), body); err != nil {
-		return err
-	}
-	fmt.Fprintf(x.stderr, "Updated #%d %s\n", id, cur.Name)
+	fmt.Fprintf(x.stderr, "Updated #%d %s\n", cur.ID, in.Name)
 	return nil
 }
 
@@ -345,14 +299,14 @@ func del(ctx context.Context, x *cli, args []string) error {
 	if err != nil {
 		return err
 	}
-	id, cur, err := fetch(ctx, x.c, ref)
+	cur, err := x.c.Get(ctx, ref)
 	if err != nil {
 		return err
 	}
-	if _, err := x.c.Do(ctx, "DELETE", "/credentials/"+strconv.FormatInt(id, 10), nil); err != nil {
+	if err := x.c.Delete(ctx, cur.ID); err != nil {
 		return err
 	}
-	fmt.Fprintf(x.stderr, "Deleted #%d %s\n", id, cur.Name)
+	fmt.Fprintf(x.stderr, "Deleted #%d %s\n", cur.ID, cur.Name)
 	return nil
 }
 

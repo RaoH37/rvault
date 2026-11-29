@@ -17,7 +17,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/RaoH37/rvault/internal/client"
+	"github.com/RaoH37/rvault/client"
 	"github.com/RaoH37/rvault/internal/server"
 	"github.com/RaoH37/rvault/internal/store"
 	"github.com/RaoH37/rvault/internal/vault"

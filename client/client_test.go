@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -382,5 +383,110 @@ func TestLoadConfig(t *testing.T) {
 	}
 	if _, err := LoadConfig(path, true); err == nil {
 		t.Fatal("unknown key accepted")
+	}
+}
+
+func TestTypedAPI(t *testing.T) {
+	ctx := context.Background()
+	_, signer := newEd25519(t)
+	srv, st := newServer(t, signer, store.PermReadWrite)
+	c, err := New(srv.URL, signer, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	created, err := c.Create(ctx, CredentialInput{Name: "db", Description: "main", Content: `{"u":"bob"}`, Filename: "db.json"})
+	if err != nil || created.ID == 0 || created.Format != "json" || created.Content != `{"u":"bob"}` {
+		t.Fatalf("create: %v %+v", err, created)
+	}
+	list, err := c.List(ctx)
+	if err != nil || len(list) != 1 || list[0].Name != "db" || list[0].Content != "" {
+		t.Fatalf("list: %v %+v", err, list)
+	}
+	got, err := c.Get(ctx, "db")
+	if err != nil || got.ID != created.ID || got.Description != "main" || got.CreatedAt.IsZero() {
+		t.Fatalf("get: %v %+v", err, got)
+	}
+	updated, err := c.Update(ctx, got.ID, CredentialInput{Name: "db", Format: "txt", Content: "new"})
+	if err != nil || updated.Content != "new" || updated.Description != "" {
+		t.Fatalf("update: %v %+v", err, updated)
+	}
+	if raw, err := c.Raw(ctx, strconv.FormatInt(got.ID, 10)); err != nil || string(raw) != "new" {
+		t.Fatalf("raw: %q %v", raw, err)
+	}
+	if err := c.Delete(ctx, got.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Get(ctx, "db"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("get after delete: %v", err)
+	}
+
+	// Names that need escaping, or look like path or id syntax.
+	for _, name := range []string{".", "..", "...", "a b", "é", "a+b", "100%", "a?b#c", "+5", "-1", "~x", "a&b=c;d", `"q"`, "a\\b"} {
+		if _, err := c.Create(ctx, CredentialInput{Name: name, Content: "v-" + name}); err != nil {
+			t.Errorf("create %q: %v", name, err)
+			continue
+		}
+		if raw, err := c.Raw(ctx, name); err != nil || string(raw) != "v-"+name {
+			t.Errorf("raw %q (%s): %q %v", name, CredentialPath(name, "/raw"), raw, err)
+		}
+	}
+
+	// Errors match the sentinels.
+	_, reader := newEd25519(t)
+	if _, err := st.KeyAdd(ctx, "reader", string(ssh.MarshalAuthorizedKey(reader.PublicKey())), store.PermRead, time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	rc, err := New(srv.URL, reader, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rc.Create(ctx, CredentialInput{Name: "x"}); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("create with a read-only key: %v", err)
+	}
+	_, stranger := newEd25519(t)
+	sc, err := New(srv.URL, stranger, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sc.List(ctx); !errors.Is(err, ErrUnauthorized) || errors.Is(err, ErrNotFound) {
+		t.Fatalf("unregistered key: %v", err)
+	}
+}
+
+func TestNewFromConfig(t *testing.T) {
+	t.Setenv("SSH_AUTH_SOCK", "")
+	ctx := context.Background()
+	priv, signer := newEd25519(t)
+	srv, _ := newServer(t, signer, store.PermRead)
+
+	// An encrypted key file, decrypted with the Prompt option.
+	path := writeKeyFiles(t, t.TempDir(), priv, signer.PublicKey(), "key passphrase")
+	asked := 0
+	c, err := NewFromConfig(Config{URL: srv.URL, Key: path}, Options{Prompt: func(string) ([]byte, error) {
+		asked++
+		return []byte("key passphrase"), nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if list, err := c.List(ctx); err != nil || len(list) != 0 || asked != 1 {
+		t.Fatalf("list: %v %v, prompts %d", list, err, asked)
+	}
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Close(); err != nil {
+		t.Fatalf("second close: %v", err)
+	}
+
+	// Without Prompt, an encrypted key file must be in ssh-agent.
+	if _, err := NewFromConfig(Config{URL: srv.URL, Key: path}, Options{}); err == nil || !strings.Contains(err.Error(), "ssh-agent") {
+		t.Fatalf("encrypted key without prompt: %v", err)
+	}
+	// An invalid URL is refused.
+	plain := writeKeyFiles(t, t.TempDir(), priv, signer.PublicKey(), "")
+	if _, err := NewFromConfig(Config{URL: "http://vault.example", Key: plain}, Options{}); err == nil {
+		t.Fatal("plain HTTP to a remote host accepted")
 	}
 }
