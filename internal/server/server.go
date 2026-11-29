@@ -293,14 +293,21 @@ type credentialInput struct {
 	Description string       `json:"description"`
 	Format      store.Format `json:"format"`
 	Credentials string       `json:"credentials"`
+	// Filename is the name of the file the content was read from. It is not
+	// stored: when format is empty, its extension gives the format.
+	Filename string `json:"filename,omitempty"`
 }
 
 func (in credentialInput) toCredential(id int64) *store.Credential {
+	format := in.Format
+	if strings.TrimSpace(string(format)) == "" && in.Filename != "" {
+		format = store.FormatFromFilename(in.Filename)
+	}
 	return &store.Credential{
 		ID:          id,
 		Name:        in.Name,
 		Description: in.Description,
-		Format:      in.Format,
+		Format:      format,
 		Content:     in.Credentials,
 	}
 }

@@ -106,12 +106,17 @@ page; `read` keys may only `GET`. Unsigned or invalid requests get
 | GET | `/credentials/{id}` | full JSON, secret decrypted |
 | GET | `/credentials/{id}/raw` | raw secret, `Content-Type` from its format |
 | GET | `/by-name/{name}` · `/by-name/{name}/raw` | same, by name |
-| POST | `/credentials` | create: `{"name","description","format","credentials"}` |
+| POST | `/credentials` | create: `{"name","description","format","credentials","filename"}` |
 | PUT | `/credentials/{id}` | replace |
 | DELETE | `/credentials/{id}` | delete |
 
 Formats: `txt`, `json`, `yaml`, `toml`, `env`, `pem`. JSON, YAML, TOML and PEM
 content is validated when saved.
+
+When `format` is empty, the optional `filename` (the name of the file the
+content comes from; not stored) gives it by extension: `.json`; `.yaml`,
+`.yml`; `.toml`; `.env`, `.env.*`; `.pem`, `.crt`, `.cer`, `.key`; anything
+else is `txt`. Without `filename` either, the format is `txt`.
 
 Limits: name ≤ 128 characters (no `/`), description ≤ 1024 characters,
 content ≤ 1 MiB.
@@ -125,6 +130,7 @@ credentials-client list
 credentials-client raw MyWebService > config.json
 credentials-client get 3
 credentials-client create -name api-token -format txt -file token.txt   # or from stdin
+credentials-client create -name my-app -file values.yml                 # format from the extension: yaml
 credentials-client update api-token -description "CI token"             # only the given fields
 credentials-client delete api-token
 ```

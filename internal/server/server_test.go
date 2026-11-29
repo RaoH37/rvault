@@ -245,6 +245,31 @@ func TestAPILifecycle(t *testing.T) {
 	}
 }
 
+func TestAPIFormatFromFilename(t *testing.T) {
+	h, _ := newTestHandler(t)
+	for i, tt := range []struct{ body, want string }{
+		{`{"name":"a","filename":"values.yml","credentials":"a: 1"}`, "yaml"},
+		{`{"name":"b","filename":"notes","credentials":"x"}`, "txt"},
+		// An explicit format wins over the file name.
+		{`{"name":"c","format":"txt","filename":"x.json","credentials":"{"}`, "txt"},
+		{`{"name":"d","credentials":"x"}`, "txt"},
+	} {
+		rec := do(t, h, "POST", "/credentials", tt.body)
+		var c store.Credential
+		if err := json.Unmarshal(rec.Body.Bytes(), &c); rec.Code != http.StatusCreated || err != nil || string(c.Format) != tt.want {
+			t.Errorf("%d: %d %s, want format %s", i, rec.Code, rec.Body, tt.want)
+		}
+	}
+	// The deduced format is validated like an explicit one.
+	if rec := do(t, h, "POST", "/credentials", `{"name":"e","filename":"x.json","credentials":"{"}`); rec.Code != http.StatusBadRequest {
+		t.Errorf("invalid deduced json: %d %s", rec.Code, rec.Body)
+	}
+	// The file name is not stored.
+	if rec := do(t, h, "GET", "/credentials/1", ""); strings.Contains(rec.Body.String(), "values.yml") {
+		t.Errorf("filename stored: %s", rec.Body)
+	}
+}
+
 func TestAPIErrors(t *testing.T) {
 	h, _ := newTestHandler(t)
 	tests := []struct {

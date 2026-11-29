@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strconv"
 
 	"golang.org/x/term"
@@ -30,7 +31,9 @@ Commands:
   get <id|name>                        print a credential as JSON
   raw <id|name>                        print the secret only
   create -name N [-format F] [-description D] [-file PATH]
-                                       create a credential (content from -file, default stdin)
+                                       create a credential (content from -file, default stdin);
+                                       without -format, the server deduces it from the
+                                       extension of -file (txt when unknown or from stdin)
   update <id|name> [-name N] [-format F] [-description D] [-file PATH]
                                        change the given fields only
   delete <id|name>                     delete a credential
@@ -180,6 +183,9 @@ type credentialBody struct {
 	Description string `json:"description"`
 	Format      string `json:"format"`
 	Credentials string `json:"credentials"`
+	// Filename lets the server deduce the format from the file extension
+	// when Format is empty; only the base name is sent.
+	Filename string `json:"filename,omitempty"`
 }
 
 // fetch returns the id and current fields of a credential.
@@ -210,9 +216,14 @@ func newFieldFlags(cmd string, stderr io.Writer, fileHelp string) fieldFlags {
 		fs:          fs,
 		name:        fs.String("name", "", "credential `name`"),
 		description: fs.String("description", "", "`description`"),
-		format:      fs.String("format", "", "`format`: txt, json, yaml, toml, env or pem"),
+		format:      fs.String("format", "", "`format`: txt, json, yaml, toml, env or pem"+formatHelp[cmd]),
 		file:        fs.String("file", "", fileHelp),
 	}
+}
+
+var formatHelp = map[string]string{
+	"create": " (default: from the -file extension, else txt)",
+	"update": " (default: unchanged)",
 }
 
 func (f fieldFlags) set() map[string]bool {
@@ -261,7 +272,11 @@ func create(ctx context.Context, x *cli, args []string) error {
 	if err != nil {
 		return err
 	}
-	body, err := json.Marshal(credentialBody{Name: *f.name, Description: *f.description, Format: *f.format, Credentials: content})
+	in := credentialBody{Name: *f.name, Description: *f.description, Format: *f.format, Credentials: content}
+	if in.Format == "" && file != "-" {
+		in.Filename = filepath.Base(file)
+	}
+	body, err := json.Marshal(in)
 	if err != nil {
 		return err
 	}

@@ -107,6 +107,18 @@ func TestClientCommand(t *testing.T) {
 	if err != nil || !strings.Contains(out, `"the service"`) || !strings.Contains(out, `bob`) {
 		t.Fatalf("get after update (content must be kept): %q %v", out, err)
 	}
+	// Without -format, the server deduces it from the file extension.
+	yml := filepath.Join(dir, "values.yml")
+	if err := os.WriteFile(yml, []byte("a: 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := run("create", "-name", "yml", "-file", yml); err != nil {
+		t.Fatalf("create yml: %v", err)
+	}
+	if out, _, err := run("get", "yml"); err != nil || !strings.Contains(out, `"format": "yaml"`) {
+		t.Fatalf("get yml: %q %v", out, err)
+	}
+
 	if _, stderr, err := run("delete", "my svc"); err != nil || !strings.Contains(stderr, "Deleted #1") {
 		t.Fatalf("delete: %v %q", err, stderr)
 	}
