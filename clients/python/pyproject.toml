@@ -1,0 +1,72 @@
+[project]
+name = "rvault"
+version = "0.1.0"
+description = "Client library of rvault, a credentials vault with an SSH-signed API"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Maxime Désécot" }]
+requires-python = ">=3.11"
+dependencies = ["cryptography>=42"]
+keywords = ["credentials", "secrets", "vault", "ssh", "ed25519"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Operating System :: POSIX",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Topic :: Security",
+    "Typing :: Typed",
+]
+
+[project.optional-dependencies]
+# Decrypt passphrase-protected key files without ssh-agent.
+encrypted-keys = ["bcrypt>=4"]
+
+[project.urls]
+Homepage = "https://github.com/RaoH37/rvault"
+Source = "https://github.com/RaoH37/rvault/tree/main/clients/python"
+Documentation = "https://github.com/RaoH37/rvault/blob/main/spec/PROTOCOL.md"
+
+[dependency-groups]
+dev = ["bcrypt>=4", "mypy>=1.13", "pytest>=8", "ruff>=0.8"]
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.sdist]
+include = ["src", "README.md", "LICENSE"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["ALL"]
+ignore = [
+    "COM812", # conflicts with the formatter
+    "CPY001", # no per-file copyright header: see LICENSE
+    "D203",   # incompatible with D211
+    "D213",   # incompatible with D212
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = [
+    "S101",    # assert is how pytest checks
+    "PLR2004", # literal values are expected results
+    "S603",    # subprocess with trusted test arguments
+    "S607",    # ssh-keygen, ssh-agent, go from PATH
+    "INP001",  # tests are not a package
+    "D103",    # test names describe the tests
+    "S105",    # test passwords
+    "S106",    # test passwords
+]
+
+[tool.mypy]
+strict = true
+files = ["src", "tests"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["--strict-markers"]

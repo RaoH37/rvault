@@ -207,6 +207,7 @@ Importing it does not pull the server nor SQLite into the program.
 |---|---|---|
 | Go | [`client/`](client) | see above |
 | Ruby (3.3+) | [`clients/ruby/`](clients/ruby) | gem `rvault`, no dependency |
+| Python (3.11+) | [`clients/python/`](clients/python) | package `rvault`, depends on `cryptography` |
 
 ### Protocol
 
@@ -417,6 +418,7 @@ internal/server/   HTTP API, admin interface, sessions, security middleware
 internal/sshkey/   OpenSSH public keys and SSHSIG signatures
 internal/store/    SQLite storage, migrations, admin account, API keys
 internal/vault/    Argon2id + AES-256-GCM, password hashing
+clients/python/    Python client library (package rvault)
 clients/ruby/      Ruby client library (gem rvault)
 contrib/           rvault-curl: signed requests with curl + ssh-keygen
 packaging/         .deb build script, systemd unit, maintainer scripts
