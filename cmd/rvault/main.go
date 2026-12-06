@@ -22,12 +22,17 @@ import (
 	"syscall"
 
 	"github.com/RaoH37/rvault/internal/clientcli"
+	"github.com/RaoH37/rvault/internal/clipboard"
 )
 
 // version is set at build time: -ldflags "-X main.version=1.2.3".
 var version = ""
 
 func main() {
+	// A background process started by "copy -clear": no command line.
+	if clipboard.RunClearerIfRequested() {
+		return
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	err := clientcli.Run(ctx, "rvault", buildVersion(), os.Args[1:], os.Stdout, os.Stderr)
 	stop()

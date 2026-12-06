@@ -120,6 +120,67 @@ func TestClientCommand(t *testing.T) {
 		t.Fatalf("get yml: %q %v", out, err)
 	}
 
+	// copy: to a fake clipboard.
+	var clip []string
+	defer func(orig func(context.Context, []byte) error) { clipboardWrite = orig }(clipboardWrite)
+	clipboardWrite = func(_ context.Context, text []byte) error {
+		clip = append(clip, string(text))
+		return nil
+	}
+	nested := filepath.Join(dir, "nested.yaml")
+	if err := os.WriteFile(nested, []byte("admin:\n  password: adm\nusers:\n  maxime:\n    password: mx\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := run("create", "-name", "nested", "-file", nested); err != nil {
+		t.Fatalf("create nested: %v", err)
+	}
+	if _, stderr, err := run("copy", "1"); err != nil || len(clip) != 1 || clip[0] != `{"user":"bob"}` ||
+		!strings.Contains(stderr, "Copied credentials of #1 my svc") {
+		t.Fatalf("copy: %v %q %q", err, clip, stderr)
+	}
+	if out, _, err := run("copy", "my svc", "user"); err != nil || len(clip) != 2 || clip[1] != "bob" || out != "" {
+		t.Fatalf("copy user: %v %q %q", err, clip, out)
+	}
+	if _, _, err := run("copy", "nested", "users.maxime.password"); err != nil || len(clip) != 3 || clip[2] != "mx" {
+		t.Fatalf("copy nested: %v %q", err, clip)
+	}
+	// -clear, before or after the arguments.
+	var clears []string
+	defer func(orig func([]byte, time.Duration) error) { clipboardClearAfter = orig }(clipboardClearAfter)
+	clipboardClearAfter = func(text []byte, d time.Duration) error {
+		clears = append(clears, string(text)+"@"+d.String())
+		return nil
+	}
+	if _, stderr, err := run("copy", "-clear", "45s", "nested", "admin.password"); err != nil ||
+		!strings.Contains(stderr, "clearing it in 45s") || len(clears) != 1 || clears[0] != "adm@45s" {
+		t.Fatalf("copy -clear: %v %q %q", err, stderr, clears)
+	}
+	if _, _, err := run("copy", "nested", "admin.password", "-clear", "1m"); err != nil || len(clears) != 2 || clears[1] != "adm@1m0s" {
+		t.Fatalf("copy ... -clear: %v %q", err, clears)
+	}
+	if _, _, err := run("copy", "nested", "admin.password"); err != nil || len(clears) != 2 {
+		t.Fatalf("copy without -clear must not clear: %v %q", err, clears)
+	}
+	clip = clip[:3]
+	for name, args := range map[string][]string{
+		"negative clear": {"copy", "-clear", "-1s", "nested"},
+		"huge clear":     {"copy", "-clear", "25h", "nested"},
+		"bad clear":      {"copy", "-clear", "soon", "nested"},
+		"unknown key":    {"copy", "nested", "admin.pasword"},
+		"through scalar": {"copy", "nested", "admin.password.x"},
+		"bad path":       {"copy", "nested", "admin..password"},
+		"no reference":   {"copy"},
+		"too many":       {"copy", "1", "a", "b"},
+		"unknown ref":    {"copy", "nope"},
+	} {
+		if _, _, err := run(args...); err == nil {
+			t.Errorf("copy %s: no error", name)
+		}
+	}
+	if len(clip) != 3 || len(clears) != 2 {
+		t.Fatalf("the clipboard was written on error: %q %q", clip, clears)
+	}
+
 	if _, stderr, err := run("delete", "my svc"); err != nil || !strings.Contains(stderr, "Deleted #1") {
 		t.Fatalf("delete: %v %q", err, stderr)
 	}

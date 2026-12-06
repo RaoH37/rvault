@@ -4,8 +4,10 @@ Section: utils
 Priority: optional
 Architecture: @ARCH@
 Maintainer: @MAINTAINER@
+Suggests: wl-clipboard | xclip | xsel
 Description: command line client of the rvault credentials vault
  Lists, reads, creates, updates and deletes the credentials stored on an
  rvault server, signing each API request with an SSH key (ssh-agent,
- Ed25519 and FIDO keys supported). The server URL is given with -url or
+ Ed25519 and FIDO keys supported), and copies a secret or one value of it
+ to the clipboard. The server URL is given with -url or
  RVAULT_URL. Installs neither the server nor a service.

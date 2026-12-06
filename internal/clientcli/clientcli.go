@@ -13,10 +13,13 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"time"
 
 	"golang.org/x/term"
 
 	"github.com/RaoH37/rvault/client"
+	"github.com/RaoH37/rvault/internal/clipboard"
+	"github.com/RaoH37/rvault/internal/credpath"
 )
 
 const usage = `Usage: %[1]s [options] <command> [arguments]
@@ -28,6 +31,13 @@ Commands:
   list                                 list credentials (without secrets)
   get <id|name>                        print a credential as JSON
   raw <id|name>                        print the secret only
+  copy [-clear DURATION] <id|name> [key]
+                                       copy the secret to the clipboard, or only the
+                                       value of key, a dotted path into the JSON, YAML,
+                                       TOML or env content (e.g. users.alice.password,
+                                       servers.0.host; \. for a dot in a key); with
+                                       -clear (e.g. 45s), empty the clipboard after this
+                                       delay, unless it changed meanwhile
   create -name N [-format F] [-description D] [-file PATH]
                                        create a credential (content from -file, default stdin);
                                        without -format, the server deduces it from the
@@ -104,14 +114,24 @@ func Run(ctx context.Context, prog, version string, args []string, stdout, stder
 		return err
 	}
 	defer c.Close()
-	return run(ctx, &cli{c: c, prog: prog, stdout: stdout, stderr: stderr}, cmdArgs)
+	return run(ctx, &cli{c: c, prog: prog, stdout: stdout, stderr: stderr,
+		clipboard: clipboardWrite, clearAfter: clipboardClearAfter}, cmdArgs)
 }
+
+// clipboardWrite writes to the clipboard and clipboardClearAfter schedules
+// its clearing; tests replace them.
+var (
+	clipboardWrite      = clipboard.Write
+	clipboardClearAfter = clipboard.ClearAfter
+)
 
 // cli carries what a command needs.
 type cli struct {
 	c              *client.Client
 	prog           string
 	stdout, stderr io.Writer
+	clipboard      func(ctx context.Context, text []byte) error
+	clearAfter     func(text []byte, d time.Duration) error
 }
 
 type command func(ctx context.Context, x *cli, args []string) error
@@ -120,6 +140,7 @@ var commands = map[string]command{
 	"list":   list,
 	"get":    get,
 	"raw":    raw,
+	"copy":   copyCmd,
 	"create": create,
 	"update": update,
 	"delete": del,
@@ -168,6 +189,66 @@ func raw(ctx context.Context, x *cli, args []string) error {
 	}
 	_, err = x.stdout.Write(data)
 	return err
+}
+
+// copyCmd copies the secret, or the value of a key of it, to the clipboard.
+func copyCmd(ctx context.Context, x *cli, args []string) error {
+	usage := fmt.Errorf("usage: %s copy [-clear DURATION] <id|name> [key]", x.prog)
+	fs := flag.NewFlagSet("copy", flag.ContinueOnError)
+	fs.SetOutput(x.stderr)
+	clearAfter := fs.Duration("clear", 0, "empty the clipboard after this `duration` (e.g. 45s), unless it changed meanwhile")
+	// Options may come before or after the arguments.
+	var pos []string
+	for {
+		if err := fs.Parse(args); err != nil {
+			return err
+		}
+		if fs.NArg() == 0 {
+			break
+		}
+		pos, args = append(pos, fs.Arg(0)), fs.Args()[1:]
+	}
+	if len(pos) < 1 || len(pos) > 2 || pos[0] == "" {
+		return usage
+	}
+	if *clearAfter < 0 || *clearAfter > clipboard.MaxClearDelay {
+		return fmt.Errorf("copy: -clear must be between 0 (never) and %v", clipboard.MaxClearDelay)
+	}
+	ref := pos[0]
+	var key string
+	if len(pos) == 2 {
+		if key = pos[1]; key == "" {
+			return usage
+		}
+		// Fail before the request on a malformed path.
+		if _, err := credpath.ParsePath(key); err != nil {
+			return err
+		}
+	}
+	cred, err := x.c.Get(ctx, ref)
+	if err != nil {
+		return err
+	}
+	value, what := cred.Content, "credentials"
+	if key != "" {
+		if value, err = credpath.Lookup(cred.Format, cred.Content, key); err != nil {
+			return fmt.Errorf("#%d %s: %w", cred.ID, cred.Name, err)
+		}
+		what = fmt.Sprintf("%q", key)
+	}
+	if err := x.clipboard(ctx, []byte(value)); err != nil {
+		return fmt.Errorf("copy to the clipboard: %w", err)
+	}
+	if *clearAfter == 0 {
+		fmt.Fprintf(x.stderr, "Copied %s of #%d %s to the clipboard\n", what, cred.ID, cred.Name)
+		return nil
+	}
+	if err := x.clearAfter([]byte(value), *clearAfter); err != nil {
+		// The secret stays in the clipboard: say so, and fail.
+		return fmt.Errorf("copied %s of #%d %s to the clipboard, but cannot clear it later: %w", what, cred.ID, cred.Name, err)
+	}
+	fmt.Fprintf(x.stderr, "Copied %s of #%d %s to the clipboard; clearing it in %v\n", what, cred.ID, cred.Name, *clearAfter)
+	return nil
 }
 
 type fieldFlags struct {

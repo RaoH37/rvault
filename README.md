@@ -133,6 +133,9 @@ ssh-keygen -t ed25519 -f ~/.ssh/rvault_api   # then add the .pub on the admin "A
 rvault list
 rvault raw MyWebService > config.json
 rvault get 3
+rvault copy MyWebService                    # the secret, to the clipboard
+rvault copy MyWebService users.alice.password   # one value of it
+rvault copy -clear 45s MyWebService password     # cleared after 45 seconds
 rvault create -name api-token -format txt -file token.txt   # or from stdin
 rvault create -name my-app -file values.yml                 # format from the extension: yaml
 rvault update api-token -description "CI token"             # only the given fields
@@ -142,6 +145,24 @@ rvault delete api-token
 `rvault` is the client alone (no server, no SQLite), in the `rvault` package;
 the server package depends on it. An all-digit reference is an id, anything
 else a name.
+
+`rvault copy <id|name> [key]` puts the secret in the clipboard without
+printing it. With a key, only the value at this dotted path is copied:
+`admin.password`, `users.alice.password`, `servers.0.host` (a number is a
+list index; `\.` is a dot inside a key). It works with JSON, YAML (anchors
+and `<<` merges included, scalars copied as written), TOML and env content;
+a `txt` credential is tried in each of these formats. An object or a list is
+copied in the content's format. An unparsable content, a missing key or a
+path through a scalar is an error, and nothing is copied. The clipboard is
+written with `wl-copy` (Wayland), `xclip` or `xsel` (X11), `pbcopy` (macOS)
+or `clip.exe` (Windows, WSL), the secret being passed on their standard
+input; an SSH session without a display has no clipboard.
+
+With `-clear 45s` (any Go duration up to `24h`, before or after the
+arguments), a background process detached from the terminal empties the
+clipboard after the delay, unless its content changed meanwhile (it is given
+only the SHA-256 of the secret). Without `-clear`, the secret stays in the
+clipboard.
 
 The server URL defaults to `http://localhost:12345`; on another machine, give
 it on the command line or in the environment:
