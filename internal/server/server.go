@@ -486,6 +486,9 @@ type pageData struct {
 	Flash   string
 	IsNew   bool
 
+	// ListView holds the search and sort state of the credential list.
+	ListView *listView
+
 	// LoginValue pre-fills login fields.
 	LoginValue string
 
@@ -553,10 +556,12 @@ func (s *Server) adminList(w http.ResponseWriter, r *http.Request) {
 		s.adminError(w, r, err)
 		return
 	}
+	page, view := buildList(list, parseListParams(r.URL.Query()))
 	s.render(w, r, http.StatusOK, "list.html", pageData{
-		Title: "Credentials",
-		List:  list,
-		Flash: flashMessages[r.URL.Query().Get("ok")],
+		Title:    "Credentials",
+		List:     page,
+		ListView: view,
+		Flash:    flashMessages[r.URL.Query().Get("ok")],
 	})
 }
 

@@ -24,7 +24,7 @@
   .btn.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
   .btn.danger { color:var(--danger); border-color:var(--danger); }
   label { display:block; font-weight:500; margin:14px 0 4px; }
-  input[type=text], input[type=password], input[type=datetime-local], select, textarea { width:100%; padding:8px 10px; border:1px solid var(--border); border-radius:6px; background:var(--bg); color:var(--fg); font:inherit; }
+  input[type=text], input[type=search], input[type=password], input[type=datetime-local], select, textarea { width:100%; padding:8px 10px; border:1px solid var(--border); border-radius:6px; background:var(--bg); color:var(--fg); font:inherit; }
   input:focus, select:focus, textarea:focus { outline:2px solid var(--accent); outline-offset:-1px; border-color:var(--accent); }
   textarea { min-height:260px; resize:vertical; }
   .row { display:flex; gap:12px; } .row > * { flex:1; }
@@ -41,6 +41,13 @@
   details.inline summary { cursor:pointer; color:var(--accent); font-size:13px; margin-top:2px; }
   .inline-form { display:flex; gap:6px; align-items:center; margin:6px 0 2px; }
   .inline-form input { width:auto; min-width:0; padding:5px 8px; font-size:13px; }
+  .search { display:flex; gap:8px; margin-bottom:16px; } .search input { flex:1; }
+  .count { margin:0 0 8px; font-size:13px; }
+  th a.sort { color:inherit; text-decoration:none; } th a.sort:hover { color:var(--fg); }
+  .pager { display:flex; flex-wrap:wrap; gap:6px; align-items:center; justify-content:center; margin-top:16px; }
+  .pager .current { background:var(--accent); border-color:var(--accent); color:#fff; cursor:default; }
+  .pager .disabled { opacity:.45; cursor:default; } .pager .gap { color:var(--muted); padding:0 2px; }
+  th[aria-sort] { color:var(--fg); } .nowrap { white-space:nowrap; }
   @media (max-width:600px) { .row { flex-direction:column; gap:0; } .hide-sm { display:none; } }
 </style>
 </head>

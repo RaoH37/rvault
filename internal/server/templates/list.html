@@ -1,8 +1,22 @@
 {{template "header" .}}
+{{with .ListView}}
+{{if .Total}}
+<form class="search" method="get" action="/admin" role="search">
+  <input type="search" name="q" value="{{.Params.Query}}" placeholder="Search by name, description, format or ID" aria-label="Search credentials" maxlength="256">
+  {{if or (ne .Params.Sort "name") .Params.Desc}}<input type="hidden" name="sort" value="{{.Params.Sort}}">
+  <input type="hidden" name="dir" value="{{if .Params.Desc}}desc{{else}}asc{{end}}">{{end}}
+  <button class="btn" type="submit">Search</button>
+  {{if .Params.Query}}<a class="btn" href="/admin">Clear</a>{{end}}
+</form>
+{{end}}
+{{end}}
 <div class="card">
 {{if .List}}
+<p class="muted count">{{.ListView.Summary}}</p>
 <table>
-  <thead><tr><th>ID</th><th>Name</th><th>Format</th><th class="hide-sm">Description</th><th class="hide-sm">API</th></tr></thead>
+  <thead><tr>
+  {{range .ListView.Columns}}<th{{if .HideSmall}} class="hide-sm"{{end}}{{if .AriaSort}} aria-sort="{{.AriaSort}}"{{end}}>{{if .Href}}<a class="sort" href="{{.Href}}">{{.Label}}{{if eq .AriaSort "ascending"}} ▲{{else if eq .AriaSort "descending"}} ▼{{end}}</a>{{else}}{{.Label}}{{end}}</th>{{end}}
+  </tr></thead>
   <tbody>
   {{range .List}}
     <tr>
@@ -10,11 +24,22 @@
       <td><a href="/admin/{{.ID}}">{{.Name}}</a></td>
       <td><span class="tag">{{.Format}}</span></td>
       <td class="hide-sm muted">{{.Description}}</td>
+      <td class="hide-sm muted nowrap">{{date .UpdatedAt}}</td>
       <td class="hide-sm mono">/credentials/{{.ID}}</td>
     </tr>
   {{end}}
   </tbody>
 </table>
+{{with .ListView}}{{if .PageLinks}}
+<nav class="pager" aria-label="Pagination">
+  {{if .PrevHref}}<a class="btn sm" href="{{.PrevHref}}" rel="prev">‹ Previous</a>{{else}}<span class="btn sm disabled" aria-disabled="true">‹ Previous</span>{{end}}
+  {{range .PageLinks}}{{if .Gap}}<span class="gap" aria-hidden="true">…</span>{{else if .Current}}<span class="btn sm current" aria-current="page">{{.Num}}</span>{{else}}<a class="btn sm" href="{{.Href}}" aria-label="Page {{.Num}}">{{.Num}}</a>{{end}}
+  {{end}}
+  {{if .NextHref}}<a class="btn sm" href="{{.NextHref}}" rel="next">Next ›</a>{{else}}<span class="btn sm disabled" aria-disabled="true">Next ›</span>{{end}}
+</nav>
+{{end}}{{end}}
+{{else if .ListView.Total}}
+<p class="muted">No credentials match “{{.ListView.Params.Query}}”. <a href="/admin">Show all</a>.</p>
 {{else}}
 <p class="muted">No credentials yet. <a href="/admin/new">Create the first one</a>.</p>
 {{end}}
