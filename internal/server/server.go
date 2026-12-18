@@ -4,6 +4,7 @@ package server
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"embed"
 	"encoding/json"
@@ -142,6 +143,7 @@ func (s *Server) adminRoutes() http.Handler {
 	private.HandleFunc("POST /admin/account", s.accountUpdate)
 	private.HandleFunc("POST /admin/logout", s.logout)
 	private.HandleFunc("GET /admin/keys", s.keysList)
+	private.HandleFunc("GET /admin/keys/new", s.keysNew)
 	private.HandleFunc("POST /admin/keys", s.keysAdd)
 	private.HandleFunc("POST /admin/keys/{id}/revoke", s.keysRevoke)
 	private.HandleFunc("POST /admin/keys/{id}/expiry", s.keysSetExpiry)
@@ -550,13 +552,42 @@ func (s *Server) adminError(w http.ResponseWriter, r *http.Request, err error) {
 	}
 }
 
+// credentialList is the credential list of the admin home page.
+var credentialList = &listSpec[store.Credential]{
+	path:        "/admin",
+	one:         "credential",
+	many:        "credentials",
+	newHref:     "/admin/new",
+	placeholder: "Search by name, description, format or ID",
+	defaultSort: "name",
+	sorts: map[sortKey]sortDef[store.Credential]{
+		"id":     {cmp: func(a, b store.Credential) int { return cmp.Compare(a.ID, b.ID) }},
+		"name":   {cmp: func(a, b store.Credential) int { return byNameFold(a.Name, a.ID, b.Name, b.ID) }},
+		"format": {cmp: func(a, b store.Credential) int { return cmp.Compare(a.Format, b.Format) }},
+		// Most recently updated first.
+		"updated": {cmp: func(a, b store.Credential) int { return a.UpdatedAt.Compare(b.UpdatedAt) }, desc: true},
+	},
+	tiebreak: func(a, b store.Credential) int { return byNameFold(a.Name, a.ID, b.Name, b.ID) },
+	fields: func(c store.Credential) []string {
+		return []string{strconv.FormatInt(c.ID, 10), c.Name, c.Description, string(c.Format)}
+	},
+	columns: []column{
+		{label: "ID", key: "id"},
+		{label: "Name", key: "name"},
+		{label: "Format", key: "format"},
+		{label: "Description", hideSmall: true},
+		{label: "Updated", key: "updated", hideSmall: true},
+		{label: "API", hideSmall: true},
+	},
+}
+
 func (s *Server) adminList(w http.ResponseWriter, r *http.Request) {
 	list, err := s.store.List(r.Context())
 	if err != nil {
 		s.adminError(w, r, err)
 		return
 	}
-	page, view := buildList(list, parseListParams(r.URL.Query()))
+	page, view := credentialList.build(list, credentialList.parse(r.URL.Query()))
 	s.render(w, r, http.StatusOK, "list.html", pageData{
 		Title:    "Credentials",
 		List:     page,

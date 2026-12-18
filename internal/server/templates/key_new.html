@@ -1,0 +1,25 @@
+{{template "header" .}}
+<div class="card">
+  <h2 style="margin-top:0">New API key</h2>
+  <p class="muted">Clients sign each API request with the private key matching one of the registered public keys.</p>
+  <form method="post" action="/admin/keys">
+    <div class="row">
+      <div><label for="name">Name</label><input type="text" id="name" name="name" value="{{.KeyForm.Name}}" placeholder="e.g. ci-runner" required></div>
+      <div style="flex:0 0 160px"><label for="permission">Permission</label>
+        <select id="permission" name="permission">
+          {{$cur := .KeyForm.Permission}}{{range .Permissions}}<option value="{{.}}" {{if eq . $cur}}selected{{end}}>{{.}}</option>{{end}}
+        </select>
+      </div>
+      <div style="flex:0 0 220px"><label for="expires_at">Expires <span class="muted">(optional)</span></label>
+        <input type="datetime-local" id="expires_at" name="expires_at" value="{{.KeyForm.ExpiresAt}}" title="Server time. Leave empty for a key that never expires.">
+      </div>
+    </div>
+    <label for="public_key">Public key <span class="muted">(one line: ssh-ed25519 or sk-ssh-ed25519@openssh.com)</span></label>
+    <textarea id="public_key" name="public_key" spellcheck="false" autocomplete="off" style="min-height:90px" placeholder="ssh-ed25519 AAAA... user@host" required>{{.KeyForm.PublicKey}}</textarea>
+    <p class="muted">Generate one with: <code>ssh-keygen -t ed25519 -f ~/.ssh/rvault_api</code>, then paste the content of <code>~/.ssh/rvault_api.pub</code>.</p>
+    <div class="actions">
+      <div><button class="btn primary" type="submit">Add key</button> <a class="btn" href="/admin/keys">Cancel</a></div>
+    </div>
+  </form>
+</div>
+{{template "footer" .}}

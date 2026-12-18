@@ -1,10 +1,10 @@
 {{template "header" .}}
+{{template "list-toolbar" .ListView}}
 <div class="card">
-  <h2 style="margin-top:0">API keys</h2>
-  <p class="muted">Clients sign each API request with the private key matching one of these public keys.</p>
 {{if .Keys}}
+{{template "list-head" .ListView}}
 <table>
-  <thead><tr><th>Name</th><th>Permission</th><th>Fingerprint</th><th class="hide-sm">Added</th><th class="hide-sm">Last used</th><th>Expires</th><th>Status</th><th></th></tr></thead>
+  {{template "list-columns" .ListView}}
   <tbody>
   {{range .Keys}}
     <tr{{if .Revoked}} class="revoked"{{end}}>
@@ -16,6 +16,7 @@
       <td class="muted">{{date .ExpiresAt}}
         {{if not (or .Revoked .Corrupted)}}<details class="inline"><summary>Change</summary>
           <form method="post" action="/admin/keys/{{.ID}}/expiry" class="inline-form">
+            {{template "list-state" $.ListView}}
             <input type="datetime-local" name="expires_at" value="{{datetimeLocal .ExpiresAt}}" aria-label="New expiry of {{.Name}}" title="Server time. Leave empty for a key that never expires.">
             <button class="btn sm" type="submit">Save</button>
           </form>
@@ -26,34 +27,17 @@
           {{else if .Expired}}<span class="tag err" title="Requests signed by this key are refused until its expiry is changed.">expired</span>
           {{else}}<span class="tag ok">active</span>{{end}}</td>
       <td>{{if not .Revoked}}<form method="post" action="/admin/keys/{{.ID}}/revoke" style="margin:0">
+        {{template "list-state" $.ListView}}
         <button class="btn danger" type="submit">Revoke</button></form>{{end}}</td>
     </tr>
   {{end}}
   </tbody>
 </table>
+{{template "list-pager" .ListView}}
+{{else if .ListView.Total}}
+<p class="muted">No API keys match “{{.ListView.Params.Query}}”. <a href="/admin/keys">Show all</a>.</p>
 {{else}}
-<p class="muted">No API keys yet.</p>
+<p class="muted">No API keys yet. <a href="/admin/keys/new">Add the first one</a>.</p>
 {{end}}
-</div>
-
-<div class="card" style="margin-top:20px">
-  <h3 style="margin-top:0">Add a key</h3>
-  <form method="post" action="/admin/keys">
-    <div class="row">
-      <div><label for="name">Name</label><input type="text" id="name" name="name" value="{{.KeyForm.Name}}" placeholder="e.g. ci-runner" required></div>
-      <div style="flex:0 0 160px"><label for="permission">Permission</label>
-        <select id="permission" name="permission">
-          {{$cur := .KeyForm.Permission}}{{range .Permissions}}<option value="{{.}}" {{if eq . $cur}}selected{{end}}>{{.}}</option>{{end}}
-        </select>
-      </div>
-      <div style="flex:0 0 220px"><label for="expires_at">Expires <span class="muted">(optional)</span></label>
-        <input type="datetime-local" id="expires_at" name="expires_at" value="{{.KeyForm.ExpiresAt}}" title="Server time. Leave empty for a key that never expires.">
-      </div>
-    </div>
-    <label for="public_key">Public key <span class="muted">(one line: ssh-ed25519 or sk-ssh-ed25519@openssh.com)</span></label>
-    <textarea id="public_key" name="public_key" spellcheck="false" autocomplete="off" style="min-height:90px" placeholder="ssh-ed25519 AAAA... user@host" required>{{.KeyForm.PublicKey}}</textarea>
-    <p class="muted">Generate one with: <code>ssh-keygen -t ed25519 -f ~/.ssh/rvault_api</code>, then paste the content of <code>~/.ssh/rvault_api.pub</code>.</p>
-    <div class="actions"><button class="btn primary" type="submit">Add key</button></div>
-  </form>
 </div>
 {{template "footer" .}}

@@ -1,8 +1,10 @@
 package server
 
 import (
+	"cmp"
 	"errors"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -48,27 +50,127 @@ func parseExpiry(v string) (time.Time, error) {
 	return time.Time{}, &store.ValidationError{Field: "expires_at", Msg: "must be a date and time, e.g. 2027-01-31T18:00"}
 }
 
-func (s *Server) keysPage(w http.ResponseWriter, r *http.Request, status int, form keyForm, errMsg string) {
+// Key statuses, as shown in the list and matched by the search.
+const (
+	keyActive    = "active"
+	keyExpired   = "expired"
+	keyCorrupted = "integrity check failed"
+	keyRevoked   = "revoked"
+)
+
+// keyStatusRank orders statuses: usable keys first, revoked ones last.
+var keyStatusRank = map[string]int{keyActive: 0, keyExpired: 1, keyCorrupted: 2, keyRevoked: 3}
+
+func keyStatus(k *store.APIKey, now time.Time) string {
+	switch {
+	case k.Corrupted:
+		return keyCorrupted
+	case k.Revoked():
+		return keyRevoked
+	case k.ExpiredAt(now):
+		return keyExpired
+	}
+	return keyActive
+}
+
+// cmpExpiry orders expiry dates, a key that never expires last.
+func cmpExpiry(a, b time.Time) int {
+	switch {
+	case a.IsZero() && b.IsZero():
+		return 0
+	case a.IsZero():
+		return 1
+	case b.IsZero():
+		return -1
+	}
+	return a.Compare(b)
+}
+
+// keyList returns the API key list; statuses are computed at now.
+func keyList(now time.Time) *listSpec[store.APIKey] {
+	byName := func(a, b store.APIKey) int { return byNameFold(a.Name, a.ID, b.Name, b.ID) }
+	return &listSpec[store.APIKey]{
+		path:        "/admin/keys",
+		one:         "key",
+		many:        "keys",
+		newHref:     "/admin/keys/new",
+		placeholder: "Search by name, comment, fingerprint, permission or status",
+		defaultSort: "status",
+		sorts: map[sortKey]sortDef[store.APIKey]{
+			"name":       {cmp: byName},
+			"permission": {cmp: func(a, b store.APIKey) int { return cmp.Compare(a.Permission, b.Permission) }},
+			// Most recent first; never used keys last.
+			"added": {cmp: func(a, b store.APIKey) int { return a.CreatedAt.Compare(b.CreatedAt) }, desc: true},
+			"used":  {cmp: func(a, b store.APIKey) int { return a.LastUsedAt.Compare(b.LastUsedAt) }, desc: true},
+			// Soonest first; keys that never expire last.
+			"expires": {cmp: func(a, b store.APIKey) int { return cmpExpiry(a.ExpiresAt, b.ExpiresAt) }},
+			"status": {cmp: func(a, b store.APIKey) int {
+				return cmp.Compare(keyStatusRank[keyStatus(&a, now)], keyStatusRank[keyStatus(&b, now)])
+			}},
+		},
+		tiebreak: byName,
+		fields: func(k store.APIKey) []string {
+			return []string{strconv.FormatInt(k.ID, 10), k.Name, k.Comment, k.Fingerprint, k.Type,
+				string(k.Permission), keyStatus(&k, now)}
+		},
+		columns: []column{
+			{label: "Name", key: "name"},
+			{label: "Permission", key: "permission"},
+			{label: "Fingerprint"},
+			{label: "Added", key: "added", hideSmall: true},
+			{label: "Last used", key: "used", hideSmall: true},
+			{label: "Expires", key: "expires"},
+			{label: "Status", key: "status"},
+			{label: ""},
+		},
+	}
+}
+
+// keysPage renders the API key list in the view of params, read from the
+// query string or from the hidden fields of a row action.
+func (s *Server) keysPage(w http.ResponseWriter, r *http.Request, status int, params url.Values, errMsg string) {
 	keys, err := s.store.KeyList(r.Context())
 	if err != nil {
 		s.adminError(w, r, err)
 		return
 	}
-	if form.Permission == "" {
-		form.Permission = store.PermRead
-	}
+	spec := keyList(s.now())
+	rows, view := spec.build(keys, spec.parse(params))
 	s.render(w, r, status, "keys.html", pageData{
-		Title:       "API keys",
-		Keys:        keys,
-		Permissions: store.Permissions,
-		KeyForm:     form,
-		Error:       errMsg,
-		Flash:       flashMessages[r.URL.Query().Get("ok")],
+		Title:    "API keys",
+		Keys:     rows,
+		ListView: view,
+		Error:    errMsg,
+		Flash:    flashMessages[r.URL.Query().Get("ok")],
 	})
 }
 
+// keysBack returns the list URL in the view kept by the hidden fields of a
+// row action form, with the flash message ok.
+func (s *Server) keysBack(r *http.Request, ok string) string {
+	spec := keyList(s.now())
+	return spec.url(spec.parse(r.PostForm), "ok", ok)
+}
+
 func (s *Server) keysList(w http.ResponseWriter, r *http.Request) {
-	s.keysPage(w, r, http.StatusOK, keyForm{}, "")
+	s.keysPage(w, r, http.StatusOK, r.URL.Query(), "")
+}
+
+// keysNewPage renders the "add key" form.
+func (s *Server) keysNewPage(w http.ResponseWriter, r *http.Request, status int, form keyForm, errMsg string) {
+	if form.Permission == "" {
+		form.Permission = store.PermRead
+	}
+	s.render(w, r, status, "key_new.html", pageData{
+		Title:       "New API key",
+		Permissions: store.Permissions,
+		KeyForm:     form,
+		Error:       errMsg,
+	})
+}
+
+func (s *Server) keysNew(w http.ResponseWriter, r *http.Request) {
+	s.keysNewPage(w, r, http.StatusOK, keyForm{}, "")
 }
 
 func (s *Server) keysAdd(w http.ResponseWriter, r *http.Request) {
@@ -86,7 +188,7 @@ func (s *Server) keysAdd(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		var ve *store.ValidationError
 		if errors.As(err, &ve) {
-			s.keysPage(w, r, http.StatusBadRequest, form, ve.Error())
+			s.keysNewPage(w, r, http.StatusBadRequest, form, ve.Error())
 			return
 		}
 		s.adminError(w, r, err)
@@ -137,7 +239,7 @@ func (s *Server) keysSetExpiry(w http.ResponseWriter, r *http.Request) {
 		var ve *store.ValidationError
 		switch {
 		case errors.As(err, &ve):
-			s.keysPage(w, r, http.StatusBadRequest, keyForm{}, old.Name+": "+ve.Error())
+			s.keysPage(w, r, http.StatusBadRequest, r.PostForm, old.Name+": "+ve.Error())
 		case errors.Is(err, store.ErrKeyNotFound):
 			http.NotFound(w, r)
 		default:
@@ -148,7 +250,7 @@ func (s *Server) keysSetExpiry(w http.ResponseWriter, r *http.Request) {
 	sess, _, _ := currentSession(r)
 	s.audit(r, "api_key_expiry_changed", "by", sess.login, "key_id", k.ID, "key_name", k.Name,
 		"fingerprint", k.Fingerprint, "old_expires_at", expiryString(old.ExpiresAt), "expires_at", expiryString(k.ExpiresAt))
-	http.Redirect(w, r, "/admin/keys?ok=key-expiry", http.StatusSeeOther)
+	http.Redirect(w, r, s.keysBack(r, "key-expiry"), http.StatusSeeOther)
 }
 
 func (s *Server) setExpiry(r *http.Request, id int64, value string) (*store.APIKey, error) {
@@ -163,6 +265,10 @@ func (s *Server) keysRevoke(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id <= 0 {
 		http.NotFound(w, r)
+		return
+	}
+	if err := parseSmallForm(w, r); err != nil {
+		s.adminError(w, r, err)
 		return
 	}
 	// Look the key up first, for the audit log.
@@ -192,5 +298,5 @@ func (s *Server) keysRevoke(w http.ResponseWriter, r *http.Request) {
 	sess, _, _ := currentSession(r)
 	s.audit(r, "api_key_revoked", "by", sess.login, "key_id", id, "key_name", target.Name,
 		"fingerprint", target.Fingerprint)
-	http.Redirect(w, r, "/admin/keys?ok=key-revoked", http.StatusSeeOther)
+	http.Redirect(w, r, s.keysBack(r, "key-revoked"), http.StatusSeeOther)
 }

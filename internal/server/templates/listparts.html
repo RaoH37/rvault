@@ -1,0 +1,36 @@
+{{/* Shared parts of the admin lists; each takes a *listView. */}}
+
+{{define "list-toolbar"}}
+<div class="toolbar">
+<a class="btn primary" href="{{.NewHref}}">+ New</a>
+{{if .Total}}
+<form class="search" method="get" action="{{.Path}}" role="search">
+  <input type="search" name="q" value="{{.Params.Query}}" placeholder="{{.Placeholder}}" aria-label="Search" maxlength="256">
+  {{range .SortFields}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}
+  <button class="btn" type="submit">Search</button>
+  {{if .Params.Query}}<a class="btn" href="{{.Path}}">Clear</a>{{end}}
+</form>
+{{end}}
+</div>
+{{end}}
+
+{{define "list-head"}}
+<p class="muted count">{{.Summary}}</p>
+{{end}}
+
+{{define "list-columns"}}
+<thead><tr>
+{{range .Columns}}<th{{if .HideSmall}} class="hide-sm"{{end}}{{if .AriaSort}} aria-sort="{{.AriaSort}}"{{end}}>{{if .Href}}<a class="sort" href="{{.Href}}">{{.Label}}{{if eq .AriaSort "ascending"}} ▲{{else if eq .AriaSort "descending"}} ▼{{end}}</a>{{else}}{{.Label}}{{end}}</th>{{end}}
+</tr></thead>
+{{end}}
+
+{{define "list-pager"}}{{if .PageLinks}}
+<nav class="pager" aria-label="Pagination">
+  {{if .PrevHref}}<a class="btn sm" href="{{.PrevHref}}" rel="prev">‹ Previous</a>{{else}}<span class="btn sm disabled" aria-disabled="true">‹ Previous</span>{{end}}
+  {{range .PageLinks}}{{if .Gap}}<span class="gap" aria-hidden="true">…</span>{{else if .Current}}<span class="btn sm current" aria-current="page">{{.Num}}</span>{{else}}<a class="btn sm" href="{{.Href}}" aria-label="Page {{.Num}}">{{.Num}}</a>{{end}}
+  {{end}}
+  {{if .NextHref}}<a class="btn sm" href="{{.NextHref}}" rel="next">Next ›</a>{{else}}<span class="btn sm disabled" aria-disabled="true">Next ›</span>{{end}}
+</nav>
+{{end}}{{end}}
+
+{{define "list-state"}}{{range .StateFields}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}{{end}}

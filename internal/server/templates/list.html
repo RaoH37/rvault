@@ -1,25 +1,10 @@
 {{template "header" .}}
-{{with .ListView}}
-<div class="toolbar">
-<a class="btn primary" href="/admin/new">+ New</a>
-{{if .Total}}
-<form class="search" method="get" action="/admin" role="search">
-  <input type="search" name="q" value="{{.Params.Query}}" placeholder="Search by name, description, format or ID" aria-label="Search credentials" maxlength="256">
-  {{if or (ne .Params.Sort "name") .Params.Desc}}<input type="hidden" name="sort" value="{{.Params.Sort}}">
-  <input type="hidden" name="dir" value="{{if .Params.Desc}}desc{{else}}asc{{end}}">{{end}}
-  <button class="btn" type="submit">Search</button>
-  {{if .Params.Query}}<a class="btn" href="/admin">Clear</a>{{end}}
-</form>
-{{end}}
-</div>
-{{end}}
+{{template "list-toolbar" .ListView}}
 <div class="card">
 {{if .List}}
-<p class="muted count">{{.ListView.Summary}}</p>
+{{template "list-head" .ListView}}
 <table>
-  <thead><tr>
-  {{range .ListView.Columns}}<th{{if .HideSmall}} class="hide-sm"{{end}}{{if .AriaSort}} aria-sort="{{.AriaSort}}"{{end}}>{{if .Href}}<a class="sort" href="{{.Href}}">{{.Label}}{{if eq .AriaSort "ascending"}} ▲{{else if eq .AriaSort "descending"}} ▼{{end}}</a>{{else}}{{.Label}}{{end}}</th>{{end}}
-  </tr></thead>
+  {{template "list-columns" .ListView}}
   <tbody>
   {{range .List}}
     <tr>
@@ -33,14 +18,7 @@
   {{end}}
   </tbody>
 </table>
-{{with .ListView}}{{if .PageLinks}}
-<nav class="pager" aria-label="Pagination">
-  {{if .PrevHref}}<a class="btn sm" href="{{.PrevHref}}" rel="prev">‹ Previous</a>{{else}}<span class="btn sm disabled" aria-disabled="true">‹ Previous</span>{{end}}
-  {{range .PageLinks}}{{if .Gap}}<span class="gap" aria-hidden="true">…</span>{{else if .Current}}<span class="btn sm current" aria-current="page">{{.Num}}</span>{{else}}<a class="btn sm" href="{{.Href}}" aria-label="Page {{.Num}}">{{.Num}}</a>{{end}}
-  {{end}}
-  {{if .NextHref}}<a class="btn sm" href="{{.NextHref}}" rel="next">Next ›</a>{{else}}<span class="btn sm disabled" aria-disabled="true">Next ›</span>{{end}}
-</nav>
-{{end}}{{end}}
+{{template "list-pager" .ListView}}
 {{else if .ListView.Total}}
 <p class="muted">No credentials match “{{.ListView.Params.Query}}”. <a href="/admin">Show all</a>.</p>
 {{else}}

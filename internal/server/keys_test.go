@@ -4,9 +4,11 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -259,15 +261,131 @@ func mustLine(t *testing.T) string {
 
 func TestKeysTemplateCorruptedRow(t *testing.T) {
 	var buf strings.Builder
+	spec := keyList(time.Now())
+	keys, view := spec.build([]store.APIKey{{ID: 7, Name: "tampered", Fingerprint: "SHA256:x", Corrupted: true}},
+		spec.parse(nil))
 	err := templates.ExecuteTemplate(&buf, "keys.html", pageData{
-		User:        "admin",
-		Permissions: store.Permissions,
-		Keys:        []store.APIKey{{ID: 7, Name: "tampered", Fingerprint: "SHA256:x", Corrupted: true}},
+		User:     "admin",
+		Keys:     keys,
+		ListView: view,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(buf.String(), "integrity check failed") || !strings.Contains(buf.String(), "/admin/keys/7/revoke") {
 		t.Fatalf("corrupted row: %s", buf.String())
+	}
+}
+
+func keyNames(list []store.APIKey) []string {
+	out := make([]string, len(list))
+	for i, k := range list {
+		out[i] = k.Name
+	}
+	return out
+}
+
+func TestKeyListSortAndSearch(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	list := []store.APIKey{
+		{ID: 1, Name: "deploy", Permission: store.PermReadWrite, Fingerprint: "SHA256:aaa", Comment: "ci@runner",
+			CreatedAt: now.Add(-3 * time.Hour), LastUsedAt: now.Add(-time.Minute)},
+		{ID: 2, Name: "Backup", Permission: store.PermRead, Fingerprint: "SHA256:bbb",
+			CreatedAt: now.Add(-2 * time.Hour), ExpiresAt: now.Add(-time.Hour)}, // expired
+		{ID: 3, Name: "old", Permission: store.PermRead, Fingerprint: "SHA256:ccc",
+			CreatedAt: now.Add(-4 * time.Hour), RevokedAt: now.Add(-30 * time.Minute)},
+		{ID: 4, Name: "monitor", Permission: store.PermRead, Fingerprint: "SHA256:ddd",
+			CreatedAt: now.Add(-time.Hour), ExpiresAt: now.Add(24 * time.Hour)},
+		{ID: 5, Name: "tampered", Fingerprint: "SHA256:eee", Corrupted: true, CreatedAt: now.Add(-5 * time.Hour)},
+	}
+	spec := keyList(now)
+	for _, tt := range []struct {
+		query string
+		want  []string
+	}{
+		// Default: active, expired, corrupted, revoked; then by name.
+		{"", []string{"deploy", "monitor", "Backup", "tampered", "old"}},
+		{"sort=status&dir=desc", []string{"old", "tampered", "Backup", "deploy", "monitor"}},
+		{"sort=name", []string{"Backup", "deploy", "monitor", "old", "tampered"}},
+		{"sort=added", []string{"monitor", "Backup", "deploy", "old", "tampered"}},
+		{"sort=used", []string{"deploy", "Backup", "monitor", "old", "tampered"}},
+		// Soonest expiry first, keys that never expire last.
+		{"sort=expires", []string{"Backup", "monitor", "deploy", "old", "tampered"}},
+		{"sort=permission", []string{"tampered", "Backup", "monitor", "old", "deploy"}}, // a corrupted key has none
+		{"q=expired", []string{"Backup"}},
+		{"q=revoked", []string{"old"}},
+		{"q=integrity", []string{"tampered"}},
+		{"q=CI%40runner", []string{"deploy"}},
+		{"q=sha256:ddd", []string{"monitor"}},
+		{"q=read-write", []string{"deploy"}},
+	} {
+		v, err := url.ParseQuery(tt.query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := keyNames(spec.filterAndSort(list, spec.parse(v))); !slices.Equal(got, tt.want) {
+			t.Errorf("%q: got %v, want %v", tt.query, got, tt.want)
+		}
+	}
+}
+
+func TestKeysNewPage(t *testing.T) {
+	h, _, cookie := newAdminHandler(t)
+	body := do(t, h, "GET", "/admin/keys", "", cookie...).Body.String()
+	if !strings.Contains(body, `<a class="btn primary" href="/admin/keys/new">`) || strings.Contains(body, `name="public_key"`) {
+		t.Error("list: no New button, or the add form is still on it")
+	}
+	if !strings.Contains(body, "No API keys yet") {
+		t.Error("list: no empty state")
+	}
+	rec := do(t, h, "GET", "/admin/keys/new", "", cookie...)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `action="/admin/keys"`) {
+		t.Fatalf("new page: %d", rec.Code)
+	}
+	// A validation error re-displays the form with the input.
+	rec = postForm(t, h, "/admin/keys", url.Values{"name": {"my-key"}, "public_key": {"not a key"}, "permission": {"read"}}, cookie...)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `value="my-key"`) ||
+		!strings.Contains(rec.Body.String(), "New API key") {
+		t.Fatalf("invalid key: %d", rec.Code)
+	}
+}
+
+func TestKeysActionsKeepTheView(t *testing.T) {
+	h, st, cookie := newAdminHandler(t)
+	ctx := context.Background()
+	var ids []int64
+	for i := range listPageSize + 2 {
+		line, _ := testKeyLine(t, "")
+		k, err := st.KeyAdd(ctx, fmt.Sprintf("k%03d", i), line, store.PermRead, time.Time{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, k.ID)
+	}
+	view := "/admin/keys?dir=desc&page=2&sort=name"
+	body := do(t, h, "GET", view, "", cookie...).Body.String()
+	if !strings.Contains(body, ">k001<") || strings.Contains(body, ">k051<") || !strings.Contains(body, "51–52 of 52 keys") {
+		t.Fatal("second page of keys sorted by name descending: wrong rows")
+	}
+	if !strings.Contains(body, `<input type="hidden" name="page" value="2">`) {
+		t.Fatal("row actions do not keep the view")
+	}
+
+	state := url.Values{"sort": {"name"}, "dir": {"desc"}, "page": {"2"}}
+	target := "/admin/keys/" + strconv.FormatInt(ids[0], 10)
+	rec := postForm(t, h, target+"/revoke", state, cookie...)
+	if loc := rec.Header().Get("Location"); rec.Code != http.StatusSeeOther || loc != "/admin/keys?dir=desc&ok=key-revoked&page=2&sort=name" {
+		t.Fatalf("revoke: %d, back to %q", rec.Code, loc)
+	}
+	state.Set("expires_at", "")
+	rec = postForm(t, h, "/admin/keys/"+strconv.FormatInt(ids[1], 10)+"/expiry", state, cookie...)
+	if loc := rec.Header().Get("Location"); rec.Code != http.StatusSeeOther || loc != "/admin/keys?dir=desc&ok=key-expiry&page=2&sort=name" {
+		t.Fatalf("expiry: %d, back to %q", rec.Code, loc)
+	}
+	// Only list parameters are kept: no open redirect.
+	rec = postForm(t, h, "/admin/keys/"+strconv.FormatInt(ids[2], 10)+"/revoke",
+		url.Values{"page": {"//evil.example"}, "sort": {"https://evil.example"}}, cookie...)
+	if loc := rec.Header().Get("Location"); loc != "/admin/keys?ok=key-revoked" {
+		t.Fatalf("crafted state: back to %q", loc)
 	}
 }

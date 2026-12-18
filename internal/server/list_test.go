@@ -54,7 +54,7 @@ func TestFilterAndSort(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := names(filterAndSort(list, parseListParams(v))); !slices.Equal(got, tt.want) {
+		if got := names(credentialList.filterAndSort(list, credentialList.parse(v))); !slices.Equal(got, tt.want) {
 			t.Errorf("%q: got %v, want %v", tt.query, got, tt.want)
 		}
 	}
@@ -65,17 +65,17 @@ func TestFilterAndSort(t *testing.T) {
 
 func TestParseListParams(t *testing.T) {
 	long := strings.Repeat("é", maxQueryLen) // 2 bytes per rune: cut mid-rune
-	p := parseListParams(url.Values{"q": {long}})
+	p := credentialList.parse(url.Values{"q": {long}})
 	if len(p.Query) > maxQueryLen || !strings.HasPrefix(long, p.Query) || len(p.Query) < maxQueryLen-1 {
 		t.Errorf("query not truncated on a rune boundary: %d bytes", len(p.Query))
 	}
-	p = parseListParams(url.Values{"q": {"  a\xffb  "}})
+	p = credentialList.parse(url.Values{"q": {"  a\xffb  "}})
 	if p.Query != "ab" {
 		t.Errorf("invalid UTF-8 not dropped: %q", p.Query)
 	}
 
 	for in, want := range map[string]int{"": 1, "0": 1, "-4": 1, "x": 1, "2": 2, "99999999999999999999999": 1} {
-		if got := parseListParams(url.Values{"page": {in}}).Page; got != want {
+		if got := credentialList.parse(url.Values{"page": {in}}).Page; got != want {
 			t.Errorf("page %q: got %d, want %d", in, got, want)
 		}
 	}
@@ -84,15 +84,15 @@ func TestParseListParams(t *testing.T) {
 		p    listParams
 		want string
 	}{
-		{listParams{Sort: sortName, Page: 1}, "/admin"},
-		{listParams{Sort: sortName, Desc: true, Page: 1}, "/admin?dir=desc&sort=name"},
-		{listParams{Query: "a&b", Sort: sortUpdated, Desc: true, Page: 1}, "/admin?dir=desc&q=a%26b&sort=updated"},
-		{listParams{Sort: sortName, Page: 3}, "/admin?page=3"},
+		{listParams{Sort: "name", Page: 1}, "/admin"},
+		{listParams{Sort: "name", Desc: true, Page: 1}, "/admin?dir=desc&sort=name"},
+		{listParams{Query: "a&b", Sort: "updated", Desc: true, Page: 1}, "/admin?dir=desc&q=a%26b&sort=updated"},
+		{listParams{Sort: "name", Page: 3}, "/admin?page=3"},
 	} {
-		if got := tt.p.url(); got != tt.want {
+		if got := credentialList.url(tt.p); got != tt.want {
 			t.Errorf("url(%+v) = %q, want %q", tt.p, got, tt.want)
 		}
-		if back := parseListParams(mustQuery(t, tt.p.url())); back != tt.p {
+		if back := credentialList.parse(mustQuery(t, credentialList.url(tt.p))); back != tt.p {
 			t.Errorf("round trip of %+v gave %+v", tt.p, back)
 		}
 	}
@@ -172,13 +172,13 @@ func TestBuildListPagination(t *testing.T) {
 		{3, 3, "c101", "c107"},
 		{99, 3, "c101", "c107"}, // clamped to the last page
 	} {
-		got, v := buildList(list, listParams{Sort: sortName, Page: tt.page})
+		got, v := credentialList.build(list, listParams{Sort: "name", Page: tt.page})
 		if v.Params.Page != tt.wantPage || v.Pages != 3 || got[0].Name != tt.first || got[len(got)-1].Name != tt.last {
 			t.Errorf("page %d: got page %d/%d, %s..%s", tt.page, v.Params.Page, v.Pages, got[0].Name, got[len(got)-1].Name)
 		}
 	}
 
-	_, v := buildList(list, listParams{Sort: sortName, Page: 2})
+	_, v := credentialList.build(list, listParams{Sort: "name", Page: 2})
 	if v.Summary != "51–100 of 107 credentials" {
 		t.Errorf("summary: %q", v.Summary)
 	}
@@ -187,7 +187,7 @@ func TestBuildListPagination(t *testing.T) {
 	}
 
 	// Sorting links and the search keep the query but go back to page 1.
-	_, v = buildList(list, listParams{Query: "c", Sort: sortID, Desc: true, Page: 2})
+	_, v = credentialList.build(list, listParams{Query: "c", Sort: "id", Desc: true, Page: 2})
 	if v.NextHref != "/admin?dir=desc&page=3&q=c&sort=id" {
 		t.Errorf("next keeps search and sort: %q", v.NextHref)
 	}
@@ -201,12 +201,12 @@ func TestBuildListPagination(t *testing.T) {
 	}
 
 	// A single page has no pagination bar.
-	_, v = buildList(numbered(listPageSize), listParams{Sort: sortName, Page: 1})
+	_, v = credentialList.build(numbered(listPageSize), listParams{Sort: "name", Page: 1})
 	if v.Pages != 1 || v.PageLinks != nil || v.PrevHref != "" || v.NextHref != "" || v.Summary != "50 credentials" {
 		t.Errorf("single page: %+v", v)
 	}
 	// No result at all.
-	got, v := buildList(nil, listParams{Sort: sortName, Page: 5})
+	got, v := credentialList.build(nil, listParams{Sort: "name", Page: 5})
 	if len(got) != 0 || v.Pages != 1 || v.Params.Page != 1 || v.From != 0 {
 		t.Errorf("empty list: %d items, %+v", len(got), v)
 	}
@@ -234,7 +234,7 @@ func TestPageLinks(t *testing.T) {
 		10: "1 … 8 9 [10] 11 12 … 20",
 		20: "1 … 18 19 [20]",
 	} {
-		_, v := buildList(list, listParams{Sort: sortName, Page: page})
+		_, v := credentialList.build(list, listParams{Sort: "name", Page: page})
 		if got := render(v.PageLinks); got != want {
 			t.Errorf("page %d: %q, want %q", page, got, want)
 		}

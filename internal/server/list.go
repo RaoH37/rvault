@@ -3,62 +3,76 @@ package server
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"net/url"
 	"slices"
 	"strconv"
 	"strings"
-
-	"github.com/RaoH37/rvault/internal/store"
 )
 
-// listPageSize is the number of credentials per page of the list.
+// listPageSize is the number of rows per page of the admin lists.
 const listPageSize = 50
 
 // maxQueryLen bounds the search query, in bytes, so that a crafted URL
 // cannot make filtering expensive.
 const maxQueryLen = 256
 
-// sortKey is a column the credential list can be sorted by.
+// pageWindow is the number of pages shown on each side of the current one
+// in the pagination bar; the first and last pages are always shown.
+const pageWindow = 2
+
+// sortKey is a column a list can be sorted by.
 type sortKey string
 
-const (
-	sortID      sortKey = "id"
-	sortName    sortKey = "name"
-	sortFormat  sortKey = "format"
-	sortUpdated sortKey = "updated"
-)
-
-// defaultDesc tells, for each sortable column, whether its first click sorts
-// in descending order: the most recently updated first is the useful view.
-var defaultDesc = map[sortKey]bool{
-	sortID:      false,
-	sortName:    false,
-	sortFormat:  false,
-	sortUpdated: true,
+// sortDef defines how a list is sorted by one of its columns.
+type sortDef[T any] struct {
+	cmp func(a, b T) int
+	// desc tells whether the first click sorts in descending order.
+	desc bool
 }
 
-// listParams are the search, sort and page settings of the credential list,
-// read from the query string. Invalid values fall back to the defaults.
+// column is a header cell of a list; key is empty if it is not sortable.
+type column struct {
+	label     string
+	key       sortKey
+	hideSmall bool
+}
+
+// listSpec describes a searchable, sortable and paginated admin list of T,
+// rendered from the query parameters q, sort, dir and page.
+type listSpec[T any] struct {
+	path        string // e.g. "/admin"
+	one, many   string // row nouns, e.g. "credential", "credentials"
+	newHref     string // page creating a row, linked by the "+ New" button
+	placeholder string // of the search field
+	defaultSort sortKey
+	sorts       map[sortKey]sortDef[T]
+	// tiebreak orders rows that compare equal, always ascending.
+	tiebreak func(a, b T) int
+	// fields returns the searchable text of a row.
+	fields  func(T) []string
+	columns []column
+}
+
+// listParams are the search, sort and page settings of a list, read from
+// the query string or a form. Invalid values fall back to the defaults.
 type listParams struct {
 	Query string
 	Sort  sortKey
 	Desc  bool
-	// Page is 1-based; it may exceed the page count, which paginate clamps.
+	// Page is 1-based; it may exceed the page count, which build clamps.
 	Page int
 }
 
-func parseListParams(v url.Values) listParams {
+func (s *listSpec[T]) parse(v url.Values) listParams {
 	q := v.Get("q")
 	if len(q) > maxQueryLen {
 		q = q[:maxQueryLen]
 	}
 	// Drop invalid UTF-8, including a rune cut in half by the truncation.
-	p := listParams{Query: strings.TrimSpace(strings.ToValidUTF8(q, "")), Sort: sortName, Page: 1}
-	if n, err := strconv.Atoi(v.Get("page")); err == nil && n > 1 {
-		p.Page = n
-	}
+	p := listParams{Query: strings.TrimSpace(strings.ToValidUTF8(q, "")), Sort: s.defaultSort, Page: 1}
 	if k := sortKey(v.Get("sort")); k != "" {
-		if _, ok := defaultDesc[k]; ok {
+		if _, ok := s.sorts[k]; ok {
 			p.Sort = k
 		}
 	}
@@ -68,36 +82,47 @@ func parseListParams(v url.Values) listParams {
 	case "desc":
 		p.Desc = true
 	default:
-		p.Desc = defaultDesc[p.Sort]
+		p.Desc = s.sorts[p.Sort].desc
+	}
+	if n, err := strconv.Atoi(v.Get("page")); err == nil && n > 1 {
+		p.Page = n
 	}
 	return p
 }
 
-// url returns the list URL for p, omitting default values.
-func (p listParams) url() string {
+// values returns the query parameters of p, omitting default values.
+func (s *listSpec[T]) values(p listParams) url.Values {
 	v := url.Values{}
 	if p.Query != "" {
 		v.Set("q", p.Query)
 	}
-	if p.Sort != sortName || p.Desc {
+	if p.Sort != s.defaultSort || p.Desc != s.sorts[p.Sort].desc {
 		v.Set("sort", string(p.Sort))
 		v.Set("dir", map[bool]string{false: "asc", true: "desc"}[p.Desc])
 	}
 	if p.Page > 1 {
 		v.Set("page", strconv.Itoa(p.Page))
 	}
-	if len(v) == 0 {
-		return "/admin"
-	}
-	return "/admin?" + v.Encode()
+	return v
 }
 
-// matches reports whether c contains every whitespace-separated term of
-// query, case-insensitively, in its name, description, format or ID.
-func matches(c *store.Credential, terms []string) bool {
-	hay := strings.ToLower(strings.Join([]string{
-		strconv.FormatInt(c.ID, 10), c.Name, c.Description, string(c.Format),
-	}, "\x00"))
+// url returns the list URL for p, plus the extra name/value pairs (e.g.
+// "ok", "key-added"), omitting default values. It is built from parsed
+// values only, so it always points to the list itself.
+func (s *listSpec[T]) url(p listParams, extra ...string) string {
+	v := s.values(p)
+	for i := 0; i+1 < len(extra); i += 2 {
+		v.Set(extra[i], extra[i+1])
+	}
+	if len(v) == 0 {
+		return s.path
+	}
+	return s.path + "?" + v.Encode()
+}
+
+// matches reports whether row contains every term, case-insensitively.
+func (s *listSpec[T]) matches(row T, terms []string) bool {
+	hay := strings.ToLower(strings.Join(s.fields(row), "\x00"))
 	for _, t := range terms {
 		if !strings.Contains(hay, t) {
 			return false
@@ -106,42 +131,28 @@ func matches(c *store.Credential, terms []string) bool {
 	return true
 }
 
-// filterAndSort returns the credentials of list matching p, in p's order.
-// list is not modified.
-func filterAndSort(list []store.Credential, p listParams) []store.Credential {
+// filterAndSort returns the rows of list matching p, in p's order. list is
+// not modified.
+func (s *listSpec[T]) filterAndSort(list []T, p listParams) []T {
 	terms := strings.Fields(strings.ToLower(p.Query))
-	out := make([]store.Credential, 0, len(list))
-	for i := range list {
-		if matches(&list[i], terms) {
-			out = append(out, list[i])
+	out := make([]T, 0, len(list))
+	for _, row := range list {
+		if s.matches(row, terms) {
+			out = append(out, row)
 		}
 	}
-	byName := func(a, b store.Credential) int {
-		return cmp.Or(cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)), cmp.Compare(a.ID, b.ID))
-	}
-	var primary func(a, b store.Credential) int
-	switch p.Sort {
-	case sortID:
-		primary = func(a, b store.Credential) int { return cmp.Compare(a.ID, b.ID) }
-	case sortFormat:
-		primary = func(a, b store.Credential) int { return cmp.Compare(a.Format, b.Format) }
-	case sortUpdated:
-		primary = func(a, b store.Credential) int { return a.UpdatedAt.Compare(b.UpdatedAt) }
-	default:
-		primary = byName
-	}
-	slices.SortStableFunc(out, func(a, b store.Credential) int {
+	primary := s.sorts[p.Sort].cmp
+	slices.SortStableFunc(out, func(a, b T) int {
 		c := primary(a, b)
 		if p.Desc {
 			c = -c
 		}
-		// Ties are always broken by name, ascending, for a stable display.
-		return cmp.Or(c, byName(a, b))
+		return cmp.Or(c, s.tiebreak(a, b))
 	})
 	return out
 }
 
-// listColumn is a header cell of the credential list.
+// listColumn is a rendered header cell.
 type listColumn struct {
 	Label string
 	// Href is the link that sorts by this column; empty if not sortable.
@@ -160,39 +171,61 @@ type pageLink struct {
 	Gap     bool
 }
 
-// listView is what the list template needs beyond the credentials.
+// formField is a hidden input of a form.
+type formField struct{ Name, Value string }
+
+// listView is what the list templates need beyond the rows.
 type listView struct {
-	Params  listParams // Page is clamped to [1, Pages]
-	Total   int        // credentials in the store, before filtering
-	Matched int        // credentials matching the search
-	Pages   int        // at least 1
-	// From and To are the 1-based positions, among the matching
-	// credentials, of the first and last ones shown.
+	Path        string
+	NewHref     string
+	Placeholder string
+	Params      listParams // Page is clamped to [1, Pages]
+	Total       int        // rows before filtering
+	Matched     int        // rows matching the search
+	Pages       int        // at least 1
+	// From and To are the 1-based positions, among the matching rows, of
+	// the first and last ones shown.
 	From, To int
 	Summary  string
 	Columns  []listColumn
+	// SortFields keep the sort in the search form, which goes back to the
+	// first page. StateFields keep the whole view in the forms of row
+	// actions, so that they return to it.
+	SortFields, StateFields []formField
 	// PrevHref and NextHref are empty on the first and last pages.
 	PrevHref, NextHref string
 	PageLinks          []pageLink // empty when there is a single page
 }
 
-// buildList filters, sorts and paginates list according to p and returns
-// the credentials of the requested page with the view state.
-func buildList(list []store.Credential, p listParams) ([]store.Credential, *listView) {
-	matched := filterAndSort(list, p)
-	v := &listView{Params: p, Total: len(list), Matched: len(matched)}
+// build filters, sorts and paginates list according to p and returns the
+// rows of the requested page with the view state.
+func (s *listSpec[T]) build(list []T, p listParams) ([]T, *listView) {
+	matched := s.filterAndSort(list, p)
+	v := &listView{Path: s.path, NewHref: s.newHref, Placeholder: s.placeholder,
+		Params: p, Total: len(list), Matched: len(matched)}
 	v.Pages = max(1, (len(matched)+listPageSize-1)/listPageSize)
 	v.Params.Page = min(max(p.Page, 1), v.Pages)
 	start := (v.Params.Page - 1) * listPageSize
 	end := min(start+listPageSize, len(matched))
-	page := matched[start:end]
-	if len(page) > 0 {
+	rows := matched[start:end]
+	if len(rows) > 0 {
 		v.From, v.To = start+1, end
 	}
-	v.Summary = v.summary()
-	v.Columns = v.columns()
-	v.pagination()
-	return page, v
+	v.Summary = s.summary(v)
+	v.Columns = s.headers(v.Params)
+	v.SortFields = hiddenFields(s.values(listParams{Sort: v.Params.Sort, Desc: v.Params.Desc}))
+	v.StateFields = hiddenFields(s.values(v.Params))
+	s.pagination(v)
+	return rows, v
+}
+
+// hiddenFields returns v as hidden inputs, sorted by name.
+func hiddenFields(v url.Values) []formField {
+	var out []formField
+	for _, k := range slices.Sorted(maps.Keys(v)) {
+		out = append(out, formField{k, v.Get(k)})
+	}
+	return out
 }
 
 // plural returns n followed by one or many, depending on n.
@@ -204,61 +237,49 @@ func plural(n int, one, many string) string {
 }
 
 // summary describes what is shown, e.g. "51–100 of 342 credentials".
-func (v *listView) summary() string {
+func (s *listSpec[T]) summary(v *listView) string {
 	rng := ""
 	if v.Pages > 1 {
 		rng = fmt.Sprintf("%d–%d of ", v.From, v.To)
 	}
 	if v.Params.Query == "" {
-		return rng + plural(v.Matched, "credential", "credentials")
+		return rng + plural(v.Matched, s.one, s.many)
 	}
 	if v.Pages > 1 {
-		return fmt.Sprintf("%s%s (%s in total)", rng, plural(v.Matched, "match", "matches"), plural(v.Total, "credential", "credentials"))
+		return fmt.Sprintf("%s%s (%s in total)", rng, plural(v.Matched, "match", "matches"), plural(v.Total, s.one, s.many))
 	}
-	return fmt.Sprintf("%d of %s", v.Matched, plural(v.Total, "credential", "credentials"))
+	return fmt.Sprintf("%d of %s", v.Matched, plural(v.Total, s.one, s.many))
 }
 
-// columns returns the header cells. Sorting links keep the search and go
+// headers returns the header cells. Sorting links keep the search and go
 // back to the first page.
-func (v *listView) columns() []listColumn {
-	p := v.Params
-	col := func(label string, k sortKey, hide bool) listColumn {
-		c := listColumn{Label: label, HideSmall: hide}
-		if k == "" {
-			return c
+func (s *listSpec[T]) headers(p listParams) []listColumn {
+	out := make([]listColumn, len(s.columns))
+	for i, c := range s.columns {
+		out[i] = listColumn{Label: c.label, HideSmall: c.hideSmall}
+		if c.key == "" {
+			continue
 		}
-		next := listParams{Query: p.Query, Sort: k, Desc: defaultDesc[k]}
-		if p.Sort == k {
+		next := listParams{Query: p.Query, Sort: c.key, Desc: s.sorts[c.key].desc, Page: 1}
+		if p.Sort == c.key {
 			next.Desc = !p.Desc
-			c.AriaSort = map[bool]string{false: "ascending", true: "descending"}[p.Desc]
+			out[i].AriaSort = map[bool]string{false: "ascending", true: "descending"}[p.Desc]
 		}
-		c.Href = next.url()
-		return c
+		out[i].Href = s.url(next)
 	}
-	return []listColumn{
-		col("ID", sortID, false),
-		col("Name", sortName, false),
-		col("Format", sortFormat, false),
-		col("Description", "", true),
-		col("Updated", sortUpdated, true),
-		col("API", "", true),
-	}
+	return out
 }
-
-// pageWindow is the number of pages shown on each side of the current one;
-// the first and last pages are always shown.
-const pageWindow = 2
 
 // pagination fills the previous/next links and the page numbers, keeping
 // the search and sort.
-func (v *listView) pagination() {
+func (s *listSpec[T]) pagination(v *listView) {
 	if v.Pages <= 1 {
 		return
 	}
 	href := func(n int) string {
 		p := v.Params
 		p.Page = n
-		return p.url()
+		return s.url(p)
 	}
 	cur := v.Params.Page
 	if cur > 1 {
@@ -275,4 +296,9 @@ func (v *listView) pagination() {
 			v.PageLinks = append(v.PageLinks, pageLink{Gap: true})
 		}
 	}
+}
+
+// byNameFold compares names case-insensitively, then ids.
+func byNameFold(an string, aid int64, bn string, bid int64) int {
+	return cmp.Or(cmp.Compare(strings.ToLower(an), strings.ToLower(bn)), cmp.Compare(aid, bid))
 }

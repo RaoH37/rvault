@@ -81,10 +81,12 @@ are then asked to choose an admin password, which must differ from the
 passphrase. From the account page you can change the login and the
 password; saving signs out every other session.
 
-- The credential list is searched by name, description, format or ID
-  (every word must match, case-insensitively), sorted by clicking a
-  column header, and paginated by 50. The search, sort and page are in
-  the URL, so a view can be bookmarked.
+- The credential and API key lists are searched (every word must match,
+  case-insensitively), sorted by clicking a column header, and paginated
+  by 50. The search, sort and page are in the URL, so a view can be
+  bookmarked. Credentials are searched by name, description, format or
+  ID; keys by name, comment, fingerprint, type, permission or status
+  (`active`, `expired`, `revoked`). Keys are listed active first.
 - The **API keys** page registers the OpenSSH public keys (`ssh-ed25519`
   or `sk-ssh-ed25519@openssh.com`) allowed to use the API, each with a
   `read` or `read-write` permission and an optional expiry date and time
