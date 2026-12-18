@@ -121,6 +121,13 @@ func TestAdminListSearchAndSort(t *testing.T) {
 	if rec.Code != 200 {
 		t.Fatalf("list: %d", rec.Code)
 	}
+	if !strings.Contains(body, `<div class="toolbar">
+<a class="btn primary" href="/admin/new">`) {
+		t.Error("no New button before the search bar")
+	}
+	if body := do(t, h, "GET", "/admin/keys", "", cookie...).Body.String(); strings.Contains(body, `href="/admin/new"`) {
+		t.Error("New button still in the header of other pages")
+	}
 	if z, a := strings.Index(body, ">zeta<"), strings.Index(body, ">alpha<"); z < 0 || a < 0 || z > a {
 		t.Error("not sorted by name descending")
 	}

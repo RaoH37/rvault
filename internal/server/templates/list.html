@@ -1,5 +1,7 @@
 {{template "header" .}}
 {{with .ListView}}
+<div class="toolbar">
+<a class="btn primary" href="/admin/new">+ New</a>
 {{if .Total}}
 <form class="search" method="get" action="/admin" role="search">
   <input type="search" name="q" value="{{.Params.Query}}" placeholder="Search by name, description, format or ID" aria-label="Search credentials" maxlength="256">
@@ -9,6 +11,7 @@
   {{if .Params.Query}}<a class="btn" href="/admin">Clear</a>{{end}}
 </form>
 {{end}}
+</div>
 {{end}}
 <div class="card">
 {{if .List}}
